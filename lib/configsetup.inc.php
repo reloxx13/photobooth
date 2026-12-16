@@ -529,6 +529,38 @@ return [
             'data-theme-field' => 'true',
             'value' => $config['logo']['position'],
         ],
+        'start_screen_qr_visible' => [
+            'view' => 'basic',
+            'type' => 'checkbox',
+            'name' => 'start_screen[qr_visible]',
+            'value' => $config['start_screen']['qr_visible'],
+        ],
+        'start_screen_qr_url' => [
+            'view' => 'basic',
+            'type' => 'input',
+            'placeholder' => 'https://example.com/gallery',
+            'name' => 'start_screen[qr_url]',
+            'value' => htmlentities($config['start_screen']['qr_url'] ?? ''),
+        ],
+        'start_screen_qr_text' => [
+            'view' => 'basic',
+            'type' => 'input',
+            'placeholder' => $defaultConfig['start_screen']['qr_text'],
+            'name' => 'start_screen[qr_text]',
+            'value' => htmlentities($config['start_screen']['qr_text'] ?? ''),
+        ],
+        'start_screen_qr_position' => [
+            'view' => 'basic',
+            'type' => 'select',
+            'name' => 'start_screen[qr_position]',
+            'options' => [
+                'top_right' => 'Top Right',
+                'top_left' => 'Top Left',
+                'bottom_right' => 'Bottom Right',
+                'bottom_left' => 'Bottom Left',
+            ],
+            'value' => $config['start_screen']['qr_position'],
+        ],
         'ui_startpage_text_position' => [
             'view' => 'advanced',
             'type' => 'select',
@@ -1937,7 +1969,6 @@ return [
         'view' => 'basic',
         'printer' => [
             'view' => 'basic',
-            'platform' => 'linux',
             'type' => 'select',
             'name' => 'print[printer]',
             'value' => $config['print']['printer'],
@@ -2018,6 +2049,13 @@ return [
             'type' => 'checkbox',
             'name' => 'button[show_printUnlock]',
             'value' => $config['button']['show_printUnlock'],
+        ],
+        'print_unlock_notice' => [
+            'view' => 'expert',
+            'type' => 'input',
+            'name' => 'print[unlock_notice]',
+            'placeholder' => htmlspecialchars($languageService->translate('print_unlock_cost_notice')),
+            'value' => htmlspecialchars($config['print']['unlock_notice']),
         ],
         'print_locking_msg' => [
             'view' => 'expert',
