@@ -79,7 +79,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $themeId = trim((string) ($_POST['id'] ?? ''));
         $postedSlug = trim((string) ($_POST['slug'] ?? ''));
         if ($themeId === AiSchema::AUTO_THEME_ID || $postedSlug === AiSchema::AUTO_THEME_ID) {
-            $feedback = ['ok' => false, 'message' => 'System-Auto-Theme kann nicht bearbeitet werden.'];
+            $feedback = ['ok' => false, 'message' => $t('ai:auto_theme_cannot_edit')];
             $redirectAfterPost = false;
         } else {
             if ($themeId !== '') {
@@ -134,7 +134,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if ($action === 'delete_theme') {
         $themeId = (string) ($_POST['theme_id'] ?? '');
         if ($themeId === AiSchema::AUTO_THEME_ID) {
-            $feedback = ['ok' => false, 'message' => 'System-Auto-Theme kann nicht gelöscht werden.'];
+            $feedback = ['ok' => false, 'message' => $t('ai:auto_theme_cannot_delete')];
         } elseif ($themeId !== '') {
             $previewToRemove = '';
             foreach ($configStore->themes() as $existingTheme) {
@@ -164,7 +164,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'generate_preview') {
         $themeId = (string) ($_POST['theme_id'] ?? '');
         if ($themeId === AiSchema::AUTO_THEME_ID) {
-            $feedback = ['ok' => false, 'message' => 'System-Auto-Theme wird über „Neu generieren“ aktualisiert.'];
+            $feedback = ['ok' => false, 'message' => $t('ai:auto_theme_use_regenerate')];
             $action = '';
         }
         $targetTheme = null;
@@ -281,7 +281,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'duplicate_theme') {
         $themeId = (string) ($_POST['theme_id'] ?? '');
         if ($themeId === AiSchema::AUTO_THEME_ID) {
-            $feedback = ['ok' => false, 'message' => 'System-Auto-Theme kann nicht dupliziert werden.'];
+            $feedback = ['ok' => false, 'message' => $t('ai:auto_theme_cannot_duplicate')];
         } elseif ($themeId !== '' && $configStore->duplicateTheme($themeId) !== null) {
             $feedback = ['ok' => true, 'message' => $t('ai:theme_duplicated')];
         } else {
@@ -565,13 +565,13 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                     </div>
                                                     <?php if ($isSystem): ?>
                                                         <?php if ($autoStatus === 'generating'): ?>
-                                                            <div class="text-xs text-amber-700 mt-0.5"><i class="fa fa-spinner fa-spin mr-1"></i>Wird im Hintergrund generiert…</div>
+                                                            <div class="text-xs text-amber-700 mt-0.5"><i class="fa fa-spinner fa-spin mr-1"></i><?= aiAdminEscape($t('ai:auto_theme_generating')) ?></div>
                                                         <?php elseif ($autoStatus === 'error' && $autoError !== ''): ?>
                                                             <div class="text-xs text-red-700 mt-0.5"><?= aiAdminEscape($autoError) ?></div>
                                                         <?php elseif ($autoHash === ''): ?>
-                                                            <div class="text-xs text-gray-600 mt-0.5">Noch nicht generiert</div>
+                                                            <div class="text-xs text-gray-600 mt-0.5"><?= aiAdminEscape($t('ai:auto_theme_not_generated')) ?></div>
                                                         <?php elseif ($isAutoActive && $autoHash !== $currentAutoHash): ?>
-                                                            <div class="text-xs text-amber-700 mt-0.5">Event-Texte geändert (nicht aktuell)</div>
+                                                            <div class="text-xs text-amber-700 mt-0.5"><?= aiAdminEscape($t('ai:auto_theme_outdated')) ?></div>
                                                         <?php endif; ?>
                                                     <?php endif; ?>
                                                 </td>
@@ -593,7 +593,7 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                             type="button"
                                                             data-regenerate-auto-theme
                                                             class="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-green-600 text-green-700 hover:bg-green-600 hover:text-white transition text-xs font-semibold cursor-pointer"
-                                                        ><i class="fa fa-sync" aria-hidden="true"></i><span>Neu generieren</span></button>
+                                                        ><i class="fa fa-sync" aria-hidden="true"></i><span><?= aiAdminEscape($t('ai:action_regenerate')) ?></span></button>
                                                     <?php else: ?>
                                                         <form method="post" action="<?= aiAdminEscape($selfUrl) ?>" class="inline">
                                                             <input type="hidden" name="csrf" value="<?= aiAdminEscape($csrfToken) ?>">
@@ -708,7 +708,7 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                             class="<?= $isReadOnlyTheme ? 'hidden ' : '' ?>px-2.5 py-1 rounded border border-brand-1 text-brand-1 text-xs font-medium hover:bg-brand-1 hover:text-white transition cursor-pointer inline-flex items-center gap-1.5"
                         >
                             <i class="fa fa-wand-magic-sparkles" aria-hidden="true"></i>
-                            <span>Prompt per KI generieren</span>
+                            <span><?= aiAdminEscape($t('ai:action_generate_prompt')) ?></span>
                         </button>
                         <span id="theme-prompt-counter" class="text-xs text-gray-500">0 / <?= AiSchema::PROMPT_MAX ?></span>
                     </div>
@@ -722,7 +722,7 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                     <?= $isReadOnlyTheme ? 'readonly' : '' ?>
                     class="w-full px-3 py-2 rounded border border-gray-300 <?= $isReadOnlyTheme ? 'bg-gray-100' : 'bg-white' ?> text-gray-900 text-sm focus:outline-none focus:border-brand-1"
                 ><?= aiAdminEscape($themeForm['prompt'] ?? '') ?></textarea>
-                <p class="mt-1 text-xs text-gray-500">Varianten-Syntax: <code>{Option A|Option B|Option C}</code> (wird pro Bild zufällig gewählt, bei Collagen rotiert).</p>
+                <p class="mt-1 text-xs text-gray-500"><?= aiAdminEscape($t('ai:theme_prompt_spintax_hint')) ?></p>
             </div>
 
             <div class="md:col-span-2">
