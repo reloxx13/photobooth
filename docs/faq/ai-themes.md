@@ -115,6 +115,8 @@ Rules for the theme:
 - **Theme picker:** If exactly **1** theme is active, tapping the **AI** button starts transforming immediately. If **2 or more** themes are active, the native `#aiThemeModal` modal opens with large preview cards and a privacy notice.
 - **Cancel & fallback:** While processing, the native loader stage shows progress and a cancel button. On cancel, timeout, or provider error, the original photo remains untouched.
 - **Single photos:** Always sends the unframed original from `data/tmp/` to the AI provider. When `apply_frame_to_result` is enabled, the frame is applied only if `picture[take_frame]` is enabled, following `picture[extend_by_frame]`.
+- **Original retention (`data/tmp/`):** While AI Themes are enabled for photos or collages, Photobooth keeps the unframed originals in `data/tmp/` even if `picture[keep_original]` is disabled so guests can apply or retry themes. These files are removed on **Admin -> Reset -> Remove media**.
+- **Usage counter:** Each queued AI job increments the event usage counter immediately at enqueue time (so failed jobs also count and concurrent requests cannot bypass `max_jobs_per_event`). Collages count each additional frame (`index > 0`) as it completes. Admin test previews (`api/ai/test.php`) also increment the counter without enforcing `max_jobs_per_event`.
 - **Collages:** When `enable_collage` is enabled, Photobooth transforms each single collage photo (`<base>-0.jpg`, `<base>-1.jpg`, ...) with progress `(completed/total)` and reassembles them with `Collage::createCollage()` using your configured collage layout, background, text, and `collage[take_frame]` (`once` applies the outer frame, `off`/`always` skips it).
 
 ---

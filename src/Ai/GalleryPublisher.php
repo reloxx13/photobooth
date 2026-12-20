@@ -47,8 +47,13 @@ final class GalleryPublisher
             $sourcePath = FolderEnum::TEMP->absolute() . DIRECTORY_SEPARATOR . basename($sourceFile);
             if (is_file($sourcePath)) {
                 $origSize = @getimagesize($sourcePath);
-                if (is_array($origSize) && $origSize[0] > 0) {
-                    $scale = imagesx($image) / (int) $origSize[0];
+                if (is_array($origSize)) {
+                    $scale = self::computeTextScale(
+                        imagesx($image),
+                        (int) $origSize[0],
+                        (int) $origSize[1],
+                        (int) ($config['picture']['rotation'] ?? 0),
+                    );
                 }
             }
             try {
@@ -98,6 +103,19 @@ final class GalleryPublisher
         }
 
         return $name;
+    }
+
+    /**
+     * Computes textonpicture scale relative to the source image width after rotation.
+     */
+    public static function computeTextScale(int $resultWidth, int $origWidth, int $origHeight, int $rotation): float
+    {
+        $divisor = ($rotation % 180) !== 0 ? $origHeight : $origWidth;
+        if ($resultWidth <= 0 || $divisor <= 0) {
+            return 1.0;
+        }
+
+        return $resultWidth / $divisor;
     }
 
     /**
