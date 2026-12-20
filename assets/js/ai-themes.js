@@ -321,7 +321,7 @@
                 media.appendChild(img);
             } else {
                 const icon = document.createElement('i');
-                icon.className = 'fa fa-wand-sparkles';
+                icon.className = 'fa fa-masks-theater';
                 icon.setAttribute('aria-hidden', 'true');
                 media.appendChild(icon);
             }
