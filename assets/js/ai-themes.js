@@ -321,7 +321,7 @@
                 media.appendChild(img);
             } else {
                 const icon = document.createElement('i');
-                icon.className = 'fa fa-masks-theater';
+                icon.className = 'fa fa-palette';
                 icon.setAttribute('aria-hidden', 'true');
                 media.appendChild(icon);
             }

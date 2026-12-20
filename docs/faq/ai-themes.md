@@ -27,7 +27,7 @@ Open **Admin Panel -> AI** (directly after *Magic Greenscreen*) to configure the
 | `max_jobs_per_event` | Single counter-based job limit per event (`0` = unlimited). Live counter and reset live under **Admin -> Reset**. |
 
 ### Customize the kiosk button icon
-Go to **Admin Panel -> User Interface -> Icons** (expert view) and change **AI themes icon** (`icons[ai]`, default: `fa fa-masks-theater`).
+Go to **Admin Panel -> User Interface -> Icons** (expert view) and change **AI styles icon** (`icons[ai]`, default: `fa fa-palette`).
 
 ### Model list caching
 Clicking the **Load models** refresh icon next to `ai[model]` queries the selected provider live and stores the returned model list in the server config (`ai[cached_models]`, `ai[cached_models_provider]`, `ai[cached_models_base_url]`). Reloading the admin page restores the dropdown immediately without hitting the provider again.
