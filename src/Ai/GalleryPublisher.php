@@ -10,6 +10,7 @@ use Photobooth\Enum\FolderEnum;
 use Photobooth\Image;
 use Photobooth\Service\ConfigurationService;
 use Photobooth\Service\DatabaseManagerService;
+use Photobooth\Service\LoggerService;
 use Photobooth\Service\RemoteStorageService;
 use Photobooth\Utility\ImageUtility;
 use Photobooth\Utility\PathUtility;
@@ -61,8 +62,12 @@ final class GalleryPublisher
                 if ($withText instanceof GdImage) {
                     $image = $withText;
                 }
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
                 // Keep AI image if configured text font cannot be rendered.
+                LoggerService::getInstance()->getLogger('main')->warning('AI gallery text overlay failed.', [
+                    'file' => $name,
+                    'error' => $e->getMessage(),
+                ]);
             }
         }
 
@@ -97,8 +102,12 @@ final class GalleryPublisher
                 if (!empty($config['ftp']['create_webpage'])) {
                     $remoteStorage->createWebpage();
                 }
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
                 // Keep local AI result if remote storage upload fails.
+                LoggerService::getInstance()->getLogger('main')->warning('AI remote storage upload failed.', [
+                    'file' => $name,
+                    'error' => $e->getMessage(),
+                ]);
             }
         }
 
@@ -237,7 +246,12 @@ final class GalleryPublisher
             }
             try {
                 $resolved = ImageUtility::getRandomImageFromPath($dir);
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
+                LoggerService::getInstance()->getLogger('main')->warning('AI random frame lookup failed.', [
+                    'dir' => $dir,
+                    'error' => $e->getMessage(),
+                ]);
+
                 return null;
             }
 
