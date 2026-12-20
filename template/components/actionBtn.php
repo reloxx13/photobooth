@@ -7,7 +7,15 @@ use Photobooth\Utility\ComponentUtility;
 $languageService = LanguageService::getInstance();
 $printManager = PrintManagerService::getInstance();
 
-echo '<div class="buttonbar">';
+$aiEnablePicture = !array_key_exists('enable_picture', $config['ai'] ?? []) || !empty($config['ai']['enable_picture']);
+$aiEnableCollage = !empty($config['ai']['enable_collage']);
+$aiUiVisible = !empty($config['ai']['enabled']) && ($aiEnablePicture || $aiEnableCollage);
+$aiActiveThemes = array_values(array_filter(
+    is_array($config['ai']['active_themes'] ?? null) ? $config['ai']['active_themes'] : [],
+    static fn (mixed $v): bool => is_string($v) && trim($v) !== ''
+));
+$aiShowAutoNotice = $aiUiVisible && !empty($config['ai']['auto_apply']) && count($aiActiveThemes) === 1;
+echo $aiShowAutoNotice ? '<div class="buttonbar" style="width: fit-content; margin: 0 auto;">' : '<div class="buttonbar">';
 if ($config['button']['force_buzzer']) {
     echo '<div class="buzzer-message">' . $config['button']['buzzer_message'] . '</div>';
 } else {
@@ -37,3 +45,10 @@ if ($config['button']['show_printUnlock']) {
     echo ComponentUtility::renderButton('reset_lock', $config['icons']['print'], 'print-unlock-button', true, $printManager->isPrintLocked() ? [] : ['class' => 'hidden']);
 }
 echo '</div>';
+if ($aiShowAutoNotice) {
+    $aiAutoNotice = trim((string) ($config['ai']['auto_apply_notice'] ?? ''));
+    if ($aiAutoNotice === '') {
+        $aiAutoNotice = $languageService->translate('ai:start_auto_apply_notice');
+    }
+    echo '<div class="buzzer-message" style="margin-top: 0.65rem; text-align: center; font-size: clamp(0.85rem, 1.25vw, 1.15rem); line-height: 1.3;">' . htmlspecialchars($aiAutoNotice, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
+}
