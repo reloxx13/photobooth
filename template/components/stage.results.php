@@ -90,7 +90,7 @@ if ($config['filters']['enabled']) {
     echo ComponentUtility::renderButton('selectFilter', $config['icons']['filter'], 'imageFilter');
 }
 if ($aiUiVisible) {
-    $aiIcon = (string) ($config['icons']['ai'] ?? 'fa fa-palette');
+    $aiIcon = (string) ($config['icons']['ai'] ?? 'fa fa-wand-sparkles');
     echo '<button type="button" class="button rotaryfocus ai-theme-open-btn" data-ai-open-picker aria-expanded="false"><span class="button--icon"><i class="' . $esc($aiIcon) . '"></i></span><span class="button--label">' . $esc($languageService->translate('ai:open_picker')) . '</span></button>';
     echo '<button type="button" class="button rotaryfocus ai-theme-keep-btn is-hidden" data-ai-keep-original><span class="button--icon"><i class="' . $esc($config['icons']['close']) . '"></i></span><span class="button--label">' . $esc($languageService->translate('ai:keep_original')) . '</span></button>';
 }

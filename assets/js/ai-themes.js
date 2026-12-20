@@ -321,7 +321,7 @@
                 media.appendChild(img);
             } else {
                 const icon = document.createElement('i');
-                icon.className = 'fa fa-palette';
+                icon.className = 'fa fa-wand-sparkles';
                 icon.setAttribute('aria-hidden', 'true');
                 media.appendChild(icon);
             }
