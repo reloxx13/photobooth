@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 use Photobooth\Service\LanguageService;
 use Photobooth\Service\PrintManagerService;
@@ -15,7 +15,7 @@ $aiActiveThemes = array_values(array_filter(
     static fn (mixed $v): bool => is_string($v) && trim($v) !== ''
 ));
 $aiShowAutoNotice = $aiUiVisible && !empty($config['ai']['auto_apply']) && count($aiActiveThemes) === 1;
-echo $aiShowAutoNotice ? '<div class="buttonbar" style="width: fit-content; margin: 0 auto;">' : '<div class="buttonbar">';
+echo $aiShowAutoNotice ? '<div class="buttonbar buttonbar--ai-auto">' : '<div class="buttonbar">';
 if ($config['button']['force_buzzer']) {
     echo '<div class="buzzer-message">' . $config['button']['buzzer_message'] . '</div>';
 } else {
@@ -49,6 +49,6 @@ if ($aiShowAutoNotice) {
     if ($aiAutoNotice === '') {
         $aiAutoNotice = $languageService->translate('ai:start_auto_apply_notice');
     }
-    echo '<div class="buzzer-message" style="flex: 0 0 100%; margin-top: 0.35rem; text-align: center; font-size: clamp(0.85rem, 1.25vw, 1.15rem); line-height: 1.3;">' . htmlspecialchars($aiAutoNotice, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
+    echo '<div class="buzzer-message ai-auto-notice">' . htmlspecialchars($aiAutoNotice, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
 }
 echo '</div>';

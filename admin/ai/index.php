@@ -481,7 +481,7 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                             <div class="overflow-x-auto">
                                 <table class="w-full text-sm text-left border-collapse">
                                     <thead>
-                                        <tr class="border-b border-gray-300 text-gray-600 text-xs uppercase">
+                                        <tr class="border-b border-gray-300 text-gray-600 text-xs">
                                             <th class="py-2 pr-3 w-24"><?= aiAdminEscape($t('ai:col_order')) ?></th>
                                             <th class="py-2 pr-3 w-16"><?= aiAdminEscape($t('ai:col_preview')) ?></th>
                                             <th class="py-2 pr-3"><?= aiAdminEscape($t('ai:col_name')) ?></th>
@@ -560,7 +560,7 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                     <div class="flex flex-wrap items-center gap-1.5">
                                                         <span><?= aiAdminEscape($tName) ?></span>
                                                         <?php if ($isSystem): ?>
-                                                            <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-semibold uppercase tracking-wide">Auto</span>
+                                                            <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-xs font-semibold">Auto</span>
                                                         <?php endif; ?>
                                                     </div>
                                                     <?php if ($isSystem): ?>
@@ -575,11 +575,11 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                         <?php endif; ?>
                                                     <?php endif; ?>
                                                 </td>
-                                                <td class="py-3 pr-3 font-mono text-xs text-gray-600"><?= aiAdminEscape($tSlug) ?></td>
+                                                <td class="py-3 pr-3 text-xs text-gray-600"><?= aiAdminEscape($tSlug) ?></td>
                                                 <td class="py-3 pr-3 text-right whitespace-nowrap space-x-1">
                                                     <button
                                                         type="button"
-                                                        class="ai-theme-edit-btn inline-flex items-center px-3 py-1 rounded-full border border-brand-1 text-brand-1 hover:bg-brand-1 hover:text-white transition text-xs font-semibold cursor-pointer"
+                                                        class="ai-theme-edit-btn inline-flex items-center px-3 py-1 rounded-full border border-brand-1 text-brand-1 hover:bg-brand-1 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-1 transition text-xs font-semibold cursor-pointer"
                                                         data-id="<?= aiAdminEscape($tid) ?>"
                                                         data-name="<?= aiAdminEscape($tName) ?>"
                                                         data-slug="<?= aiAdminEscape($tSlug) ?>"
