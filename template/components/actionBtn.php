@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 use Photobooth\Service\LanguageService;
 use Photobooth\Service\PrintManagerService;
@@ -44,11 +44,11 @@ if ($config['button']['show_cups']) {
 if ($config['button']['show_printUnlock']) {
     echo ComponentUtility::renderButton('reset_lock', $config['icons']['print'], 'print-unlock-button', true, $printManager->isPrintLocked() ? [] : ['class' => 'hidden']);
 }
-echo '</div>';
 if ($aiShowAutoNotice) {
     $aiAutoNotice = trim((string) ($config['ai']['auto_apply_notice'] ?? ''));
     if ($aiAutoNotice === '') {
         $aiAutoNotice = $languageService->translate('ai:start_auto_apply_notice');
     }
-    echo '<div class="buzzer-message" style="margin-top: 0.65rem; text-align: center; font-size: clamp(0.85rem, 1.25vw, 1.15rem); line-height: 1.3;">' . htmlspecialchars($aiAutoNotice, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
+    echo '<div class="buzzer-message" style="flex: 0 0 100%; margin-top: 0.35rem; text-align: center; font-size: clamp(0.85rem, 1.25vw, 1.15rem); line-height: 1.3;">' . htmlspecialchars($aiAutoNotice, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
 }
+echo '</div>';
