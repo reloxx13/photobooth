@@ -10,9 +10,16 @@ use Photobooth\Ai\AiRuntime;
 use Photobooth\Ai\DryRunAdapter;
 use Photobooth\Ai\GalleryPublisher;
 use Photobooth\Collage;
+use Photobooth\Enum\FolderEnum;
 use Photobooth\Factory\CollageConfigFactory;
 use Photobooth\Service\ConfigurationService;
+use Photobooth\Service\LoggerService;
+use Photobooth\Service\RemoteStorageQueueService;
+use Photobooth\Service\RemoteStorageService;
+use Photobooth\Utility\PathUtility;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Filesystem\Filesystem;
 
 final class GalleryPublisherTest extends TestCase
 {
@@ -113,6 +120,82 @@ final class GalleryPublisherTest extends TestCase
 
         $result = GalleryPublisher::assembleCollageFromBytes($rawImages, false);
         self::assertInstanceOf(\GdImage::class, $result);
+    }
+
+    public static function originalUploadCases(): array
+    {
+        return [
+            'photo with retention' => ['photo', true, ['capture_ai_test.jpg']],
+            'collage with retention' => ['collage', true, ['capture-0_ai_test.jpg', 'capture-1_ai_test.jpg']],
+            'photo without retention' => ['photo', false, []],
+            'collage without retention' => ['collage', false, []],
+        ];
+    }
+
+    /** @param list<string> $expectedFiles */
+    #[DataProvider('originalUploadCases')]
+    public function testQueuesOnlyRetainedAiOriginals(string $style, bool $keepOriginal, array $expectedFiles): void
+    {
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ai_originals_' . bin2hex(random_bytes(6));
+        $filesystem = new Filesystem();
+        $filesystem->mkdir([$directory . '/config', $directory . '/var/run']);
+        $savedRoot = PathUtility::$rootPathCache;
+        $savedServices = [];
+        foreach ([ConfigurationService::class, LoggerService::class, RemoteStorageService::class, RemoteStorageQueueService::class] as $service) {
+            $savedServices[$service] = $GLOBALS[$service] ?? null;
+            unset($GLOBALS[$service]);
+        }
+
+        try {
+            PathUtility::$rootPathCache = $directory . DIRECTORY_SEPARATOR;
+            $filesystem->mkdir([FolderEnum::TEMP->absolute(), FolderEnum::IMAGES->absolute(), FolderEnum::THUMBS->absolute()]);
+            $config = [
+                'database' => ['enabled' => false],
+                'ftp' => ['enabled' => true, 'create_webpage' => false],
+                'picture' => ['keep_original' => $keepOriginal, 'rotation' => '90'],
+            ];
+            $filesystem->dumpFile($directory . '/config/my.config.inc.php', '<?php return ' . var_export($config, true) . ';');
+
+            $remote = $this->createPartialMock(RemoteStorageService::class, ['getDestinationId', 'getStorageFolder', 'write']);
+            $remote->method('getDestinationId')->willReturn('fixture');
+            $remote->method('getStorageFolder')->willReturn('event');
+            $remote->expects(self::exactly(2))->method('write');
+            $GLOBALS[RemoteStorageService::class] = $remote;
+
+            $image = imagecreatetruecolor(24, 16);
+            ob_start();
+            imagejpeg($image);
+            $bytes = ob_get_clean();
+            self::assertIsString($bytes);
+            $frames = $style === 'collage' ? [$bytes, $bytes] : [];
+            self::assertSame('capture_ai_test.jpg', GalleryPublisher::publishGdImage($image, 'capture.jpg', ['slug' => 'test'], false, $style, $frames));
+
+            $queue = RemoteStorageQueueService::getInstance();
+            foreach ($expectedFiles as $file) {
+                $entry = $queue->claimNext();
+                self::assertNotNull($entry);
+                self::assertSame('original', $entry['operation']);
+                self::assertSame($file, $entry['file']);
+                $original = FolderEnum::TEMP->absolute() . DIRECTORY_SEPARATOR . $file;
+                $dimensions = getimagesize($original);
+                self::assertIsArray($dimensions);
+                self::assertSame([24, 16], array_slice($dimensions, 0, 2));
+                self::assertSame(hash_file('xxh3', $original), $entry['revision']);
+            }
+            self::assertNull($queue->claimNext());
+            if ($expectedFiles === []) {
+                self::assertSame([], glob(FolderEnum::TEMP->absolute() . DIRECTORY_SEPARATOR . '*.jpg'));
+            }
+        } finally {
+            PathUtility::$rootPathCache = $savedRoot;
+            foreach ($savedServices as $service => $instance) {
+                unset($GLOBALS[$service]);
+                if ($instance !== null) {
+                    $GLOBALS[$service] = $instance;
+                }
+            }
+            $filesystem->remove($directory);
+        }
     }
 
     public function testConfigStoreMatchesRuntimePaths(): void

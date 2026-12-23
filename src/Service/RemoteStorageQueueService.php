@@ -120,7 +120,8 @@ class RemoteStorageQueueService
                 if ($entry['operation'] === 'delete') {
                     continue;
                 }
-                if ($deleteRemote && $entry['remoteMayExist']) {
+                // A companion image can already exist remotely even when its original is still pending.
+                if ($deleteRemote && ($entry['remoteMayExist'] || $entry['operation'] === 'original')) {
                     $deleteId = $entry['destination'] . ':' . $entry['file'];
                     $cleanup[$deleteId] = $this->newEntry($deleteId, $entry['file'], 'delete', $entry['destination'], remoteMayExist: true);
                 }

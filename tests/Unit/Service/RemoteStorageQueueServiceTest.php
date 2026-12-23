@@ -144,6 +144,20 @@ final class RemoteStorageQueueServiceTest extends TestCase
         self::assertSame(['delete'], array_column($queue->getEntries(), 'operation'));
     }
 
+    public function testDeletingAPendingOriginalAlsoCleansUpAnUntrackedRemoteResult(): void
+    {
+        $queue = $this->open('event.test');
+        mkdir(FolderEnum::TEMP->absolute(), 0700, true);
+        file_put_contents(FolderEnum::TEMP->absolute() . '/photo_ai_theme.jpg', 'AI original');
+        $queue->enqueue([], ['photo_ai_theme.jpg']);
+
+        $queue->delete(['photo_ai_theme.jpg'], true);
+        $cleanup = $queue->claimNext();
+        self::assertNotNull($cleanup);
+        self::assertSame('delete', $cleanup['operation']);
+        self::assertSame('photo_ai_theme.jpg', $cleanup['file']);
+    }
+
     public function testConnectionBackoffGrowsToTheConfiguredCapAndResetsAfterSuccess(): void
     {
         $settings = ['retry_max_delay_minutes' => 1];

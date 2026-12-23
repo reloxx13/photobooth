@@ -22,6 +22,7 @@ Please read the license notice [here](https://github.com/PhotoboothProject/photo
 - FTP/SFTP retries back off during outages. Set the maximum delay or use manual retry after a connection failure.
 - The admin media reset clears queued FTP/SFTP jobs and retry history.
 - With original image retention enabled, FTP/SFTP also uploads the unprocessed captures to `originals/`, including individual collage shots.
+- AI results saved before post-processing also upload to `originals/` when original image retention is enabled, including the individual AI images of a collage.
 - Configure remote storage with an explicit path, public URL, and photo QR link. Existing FTP/SFTP settings migrate automatically.
 - The debug panel lists local network interfaces and generates QR codes for their Photobooth addresses.
 - Virtual keyboard for email (layouts/colors, toggle), multi-recipient email, and configurable email fields.

@@ -433,13 +433,9 @@ final class AiQueueService
             if ($collageImage === null) {
                 return $this->finish($state, 'failed', 'PUBLISH_FAILED');
             }
-            $gallery = GalleryPublisher::publishGdImage($collageImage, (string) $state['sourceFile'], $theme, false, 'collage');
+            $gallery = GalleryPublisher::publishGdImage($collageImage, (string) $state['sourceFile'], $theme, false, 'collage', $transformedBytes);
             if ($gallery === null) {
                 return $this->finish($state, 'failed', 'PUBLISH_FAILED');
-            }
-            // Write raw AI collage frames only after publish succeeds so canceled/failed jobs leave no orphans in data/tmp.
-            foreach ($transformedBytes as $frameIndex => $frameBytes) {
-                GalleryPublisher::saveRawFrameToTmp($frameBytes, (string) $state['sourceFile'], $theme, $frameIndex);
             }
             $state['outputFile'] = $gallery;
             $state['profileId'] = $lastProfileId;

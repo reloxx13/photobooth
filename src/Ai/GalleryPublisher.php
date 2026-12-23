@@ -12,6 +12,7 @@ use Photobooth\Image;
 use Photobooth\Service\ConfigurationService;
 use Photobooth\Service\DatabaseManagerService;
 use Photobooth\Service\LoggerService;
+use Photobooth\Service\RemoteStorageQueueService;
 use Photobooth\Service\RemoteStorageService;
 use Photobooth\Utility\FileUtility;
 use Photobooth\Utility\ImageUtility;
@@ -58,9 +59,10 @@ final class GalleryPublisher
      * Publishes an in-memory GD image directly to data/tmp (if keep_original), data/images, and data/thumbs.
      *
      * @param array<string, mixed> $theme
+     * @param list<string> $rawFrames Unprocessed AI exposures used to render the collage.
      * @return string|null File name inside the images folder, or null on failure.
      */
-    public static function publishGdImage(GdImage $image, string $sourceFile, array $theme, bool $applyFrame, string $sourceStyle = 'photo'): ?string
+    public static function publishGdImage(GdImage $image, string $sourceFile, array $theme, bool $applyFrame, string $sourceStyle = 'photo', array $rawFrames = []): ?string
     {
         $config = ConfigurationService::getInstance()->getConfiguration();
 
@@ -120,10 +122,18 @@ final class GalleryPublisher
         if ($permissions !== '') {
             @chmod($target, (int) octdec($permissions));
         }
-        if ($rawImage instanceof GdImage) {
-            $tmpTarget = FolderEnum::TEMP->absolute() . DIRECTORY_SEPARATOR . $name;
-            if ($handler->saveJpeg($rawImage, $tmpTarget) && $permissions !== '') {
-                @chmod($tmpTarget, (int) octdec($permissions));
+        $originals = [];
+        if ($rawImage instanceof GdImage && self::saveOriginal($handler, $rawImage, $name, $permissions)) {
+            $originals[] = $name;
+        }
+        if ($isCollage && !empty($config['picture']['keep_original'])) {
+            $base = pathinfo($sourceFile, PATHINFO_FILENAME);
+            foreach ($rawFrames as $index => $bytes) {
+                $frame = @imagecreatefromstring($bytes);
+                $frameName = $base . '-' . $index . self::AI_FILENAME_SEPARATOR . $slug . '.jpg';
+                if ($frame instanceof GdImage && self::saveOriginal($handler, $frame, $frameName, $permissions)) {
+                    $originals[] = $frameName;
+                }
             }
         }
         $thumbResource = $handler->resizeImage($image, (int) substr((string) $config['picture']['thumb_size'], 0, -2));
@@ -155,6 +165,16 @@ final class GalleryPublisher
                     'file' => $name,
                     'error' => $e->getMessage(),
                 ]);
+            }
+            if ($originals !== []) {
+                try {
+                    RemoteStorageQueueService::getInstance()->enqueue([], $originals);
+                } catch (\Throwable $e) {
+                    LoggerService::getInstance()->getLogger('main')->warning('Failed to queue AI originals for remote storage.', [
+                        'file' => $name,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
             }
         }
 
@@ -294,30 +314,17 @@ final class GalleryPublisher
         return Collage::createCollage($config, $transformedPaths, $destPath);
     }
 
-    /**
-     * Saves a single raw AI collage frame directly into data/tmp as <base>-<index>_ai_<slug>.jpg when keep_original is enabled.
-     *
-     * @param array<string, mixed> $theme
-     */
-    public static function saveRawFrameToTmp(string $raw, string $sourceFile, array $theme, int $index): void
+    private static function saveOriginal(Image $handler, GdImage $image, string $name, string $permissions): bool
     {
-        $config = ConfigurationService::getInstance()->getConfiguration();
-        if (empty($config['picture']['keep_original'])) {
-            return;
-        }
-        $image = @imagecreatefromstring($raw);
-        if (!$image instanceof GdImage) {
-            return;
-        }
-        $slug = preg_replace('/[^a-z0-9-]/', '', strtolower((string) ($theme['slug'] ?? $theme['id'] ?? 'theme'))) ?: 'theme';
-        $name = pathinfo($sourceFile, PATHINFO_FILENAME) . '-' . $index . self::AI_FILENAME_SEPARATOR . $slug . '.jpg';
         $tmpTarget = FolderEnum::TEMP->absolute() . DIRECTORY_SEPARATOR . $name;
-        $handler = new Image();
-        $handler->jpegQuality = (int) $config['jpeg_quality']['image'];
-        $permissions = (string) ($config['picture']['permissions'] ?? '');
-        if ($handler->saveJpeg($image, $tmpTarget) && $permissions !== '') {
+        if (!$handler->saveJpeg($image, $tmpTarget)) {
+            return false;
+        }
+        if ($permissions !== '') {
             @chmod($tmpTarget, (int) octdec($permissions));
         }
+
+        return true;
     }
 
     /**
