@@ -14,6 +14,7 @@ use Photobooth\Service\ImageMetadataCacheService;
 use Photobooth\Service\LoggerService;
 use Photobooth\Service\MailService;
 use Photobooth\Service\PrintManagerService;
+use Photobooth\Service\RemoteStorageQueueService;
 use Photobooth\Service\ThemeService;
 use Photobooth\Service\ProcessService;
 use Photobooth\Service\LanguageService;
@@ -48,14 +49,6 @@ if ($action === 'unlockPrint') {
 
 // Reset
 if ($action === 'reset') {
-    // First step in resetting the photobooth is always resetting the logs
-    // This ensures we are able to write logmessages afterwards.
-    $loggerService->addLogger('main');
-    $loggerService->addLogger('synctodrive');
-    $loggerService->addLogger('remotebuzzer');
-    $loggerService->reset();
-
-    $logger->debug(basename($_SERVER['PHP_SELF']));
     $resetOptions = [
         'remove_media' => (bool) ($data['reset']['remove_media'] ?? false),
         'remove_print_db' => (bool) ($data['reset']['remove_print_db'] ?? false),
@@ -63,47 +56,65 @@ if ($action === 'reset') {
         'remove_mail_db' => (bool) ($data['reset']['remove_mail_db'] ?? false),
         'remove_config' => (bool) ($data['reset']['remove_config'] ?? false),
     ];
-    $logger->info('Resetting Photobooth.', $resetOptions);
+    $beginReset = static function () use ($loggerService, $logger, $resetOptions): void {
+        $loggerService->addLogger('main');
+        $loggerService->addLogger('synctodrive');
+        $loggerService->addLogger('remotebuzzer');
+        $loggerService->reset();
+        $logger->debug(basename($_SERVER['PHP_SELF']));
+        $logger->info('Resetting Photobooth.', $resetOptions);
+    };
 
     // Remove images, videos and database
     if ($resetOptions['remove_media']) {
-        $logger->info('Remove media.');
-        $imageFolders = [
-            FolderEnum::IMAGES->absolute(),
-            FolderEnum::KEYING->absolute(),
-            FolderEnum::PRINT->absolute(),
-            FolderEnum::QR->absolute(),
-            FolderEnum::TEST->absolute(),
-            FolderEnum::THUMBS->absolute(),
-            FolderEnum::TEMP->absolute(),
-        ];
-        $filesystem = (new Filesystem());
-        $finder = (new Finder())
-            ->files()
-            ->in($imageFolders)
-            ->name(['*.jpg', '*.mp4', '*.gif']);
-        foreach ($finder as $file) {
-            $logger->info($file->getRealPath() . ' deleted.');
-            $filesystem->remove($file->getRealPath());
-        }
-        $filesystem->remove(glob(FolderEnum::TEST->absolute() . DIRECTORY_SEPARATOR . '*-text.png') ?: []);
+        try {
+            RemoteStorageQueueService::getInstance()->resetMedia(static function () use ($beginReset, $logger): void {
+                $beginReset();
+                $logger->info('Remove media.');
+                $imageFolders = [
+                    FolderEnum::IMAGES->absolute(),
+                    FolderEnum::KEYING->absolute(),
+                    FolderEnum::PRINT->absolute(),
+                    FolderEnum::QR->absolute(),
+                    FolderEnum::TEST->absolute(),
+                    FolderEnum::THUMBS->absolute(),
+                    FolderEnum::TEMP->absolute(),
+                ];
+                $filesystem = new Filesystem();
+                $finder = (new Finder())
+                    ->files()
+                    ->in($imageFolders)
+                    ->name(['*.jpg', '*.mp4', '*.gif']);
+                foreach ($finder as $file) {
+                    $logger->info($file->getRealPath() . ' deleted.');
+                    $filesystem->remove($file->getRealPath());
+                }
+                $filesystem->remove(glob(FolderEnum::TEST->absolute() . DIRECTORY_SEPARATOR . '*-text.png') ?: []);
 
-        $aiJobsDir = FolderEnum::VAR->absolute() . DIRECTORY_SEPARATOR . 'ai-jobs';
-        if (is_dir($aiJobsDir)) {
-            foreach (['ai_*.json', 'ai_*.tmp', 'ai_*_in.jpg'] as $pattern) {
-                $filesystem->remove(glob($aiJobsDir . DIRECTORY_SEPARATOR . $pattern) ?: []);
-            }
-        }
+                $aiJobsDir = FolderEnum::VAR->absolute() . DIRECTORY_SEPARATOR . 'ai-jobs';
+                if (is_dir($aiJobsDir)) {
+                    foreach (['ai_*.json', 'ai_*.tmp', 'ai_*_in.jpg'] as $pattern) {
+                        $filesystem->remove(glob($aiJobsDir . DIRECTORY_SEPARATOR . $pattern) ?: []);
+                    }
+                }
 
-        // delete db.txt under lock and remove lock file
-        $database = DatabaseManagerService::getInstance();
-        if ($database->clearDB()) {
-            $logger->debug($database->databaseFile . ' deleted.');
-        }
+                $database = DatabaseManagerService::getInstance();
+                if ($database->clearDB()) {
+                    $logger->debug($database->databaseFile . ' deleted.');
+                }
 
-        // Clear gallery image metadata cache as media has been removed
-        ImageMetadataCacheService::getInstance()->clear();
-        $logger->debug('Image metadata cache cleared.');
+                ImageMetadataCacheService::getInstance()->clear();
+                $logger->debug('Image metadata cache cleared.');
+            });
+        } catch (\Throwable $error) {
+            $logger->error('Media reset failed.', ['error' => $error->getMessage()]);
+            http_response_code(500);
+            echo json_encode(['status' => 'error', 'message' => LanguageService::getInstance()->translate('reset:failed')]);
+            exit();
+        }
+        $logger->info('Remote storage queue cleared.');
+    } else {
+        $beginReset();
     }
 
     // Remove print database
