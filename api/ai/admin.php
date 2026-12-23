@@ -5,12 +5,14 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../lib/boot.php';
 
 use Photobooth\Ai\AiRuntime;
+use Photobooth\Ai\AiSchema;
 use Photobooth\Ai\ModelListingProviderInterface;
 use Photobooth\Ai\PromptGenerator;
 use Photobooth\Service\ConfigurationService;
 use Photobooth\Service\LoggerService;
 
-$config = ConfigurationService::getInstance()->getConfiguration();
+$configService = ConfigurationService::getInstance();
+$config = $configService->getConfiguration();
 
 /**
  * @param array<string, mixed> $data
@@ -57,33 +59,12 @@ $action = (string) ($input['action'] ?? '');
 $registry = AiRuntime::registry();
 $configStore = AiRuntime::configStore();
 
-/**
- * Allows baseUrl only when it matches saved Admin config or a saved profile (prevents key exfiltration).
- *
- * @param array<string, mixed> $config
- */
-function aiAdminValidateBaseUrl(string $rawBaseUrl, array $config, \Photobooth\Ai\AiConfigStore $configStore): ?string
-{
-    $requestedBase = rtrim(trim($rawBaseUrl), '/');
-    if ($requestedBase === '') {
-        return '';
-    }
-    $allowedBases = [];
-    $configuredBase = trim((string) ($config['ai']['base_url'] ?? ''));
-    if ($configuredBase !== '') {
-        $allowedBases[] = rtrim($configuredBase, '/');
-    }
-    foreach ($configStore->profiles() as $p) {
-        if (is_string($p['baseUrl'] ?? null) && trim($p['baseUrl']) !== '') {
-            $allowedBases[] = rtrim(trim($p['baseUrl']), '/');
-        }
-    }
-
-    return in_array($requestedBase, $allowedBases, true) ? $requestedBase : null;
-}
-
 if ($action === 'list_models') {
-    $driver = (string) ($input['driver'] ?? '');
+    $driver = $config['ai']['provider'];
+    $baseUrl = rtrim(trim($config['ai']['base_url']), '/');
+    if (($input['driver'] ?? null) !== $driver || !is_string($input['baseUrl'] ?? null) || rtrim(trim($input['baseUrl']), '/') !== $baseUrl) {
+        aiAdminRespond(409, ['ok' => false, 'models' => [], 'message' => 'Save the provider settings before loading models.']);
+    }
     if (!$registry->has($driver)) {
         aiAdminRespond(400, ['ok' => false, 'models' => [], 'message' => 'Unknown driver.']);
     }
@@ -91,14 +72,8 @@ if ($action === 'list_models') {
     if (!$adapter instanceof ModelListingProviderInterface) {
         aiAdminRespond(200, ['ok' => false, 'models' => [], 'message' => 'Driver does not support model listing.']);
     }
-    $profileConfig = ['driver' => $driver];
-    if (!empty($input['baseUrl'])) {
-        $validatedBase = aiAdminValidateBaseUrl((string) $input['baseUrl'], $config, $configStore);
-        if ($validatedBase === null) {
-            aiAdminRespond(400, ['ok' => false, 'models' => [], 'message' => 'Base URL must be saved in Admin config first.']);
-        }
-        $profileConfig['baseUrl'] = $validatedBase;
-    }
+    $profileConfig = ['driver' => $driver, 'baseUrl' => $baseUrl];
+    $expectedRevision = $input['configurationRevision'] ?? null;
     $result = $adapter->listModels($profileConfig);
     if ($result['ok'] && $adapter instanceof \Photobooth\Ai\OpenRouterAdapter) {
         $budget = $adapter->getKeyBudget($profileConfig);
@@ -106,28 +81,45 @@ if ($action === 'list_models') {
             $result['budgetSummary'] = $budget['message'];
         }
     }
-    if ($result['ok'] && $result['models'] !== []) {
+    if ($result['ok'] && $result['models'] !== [] && is_string($expectedRevision)) {
         $modelIds = array_values(array_unique(array_filter(array_map('trim', $result['models']), static fn (string $id): bool => $id !== '')));
-        $configService = ConfigurationService::getInstance();
-        $updatedConfig = $configService->getConfiguration();
+        $updatedConfig = $config;
         $updatedConfig['ai']['cached_models'] = $modelIds;
+        $updatedConfig['ai']['cached_model_details'] = $result['modelDetails'] ?? [];
         $updatedConfig['ai']['cached_models_provider'] = $driver;
-        $updatedConfig['ai']['cached_models_base_url'] = (string) ($profileConfig['baseUrl'] ?? '');
+        $updatedConfig['ai']['cached_models_base_url'] = $baseUrl;
         try {
-            $configService->update($updatedConfig);
-            $result['configurationRevision'] = $configService->getConfigurationRevision();
-            $result['cacheSaved'] = true;
+            $writtenRevision = $configService->updateWithRevision($updatedConfig, $expectedRevision);
+            $result['cacheSaved'] = $writtenRevision !== null;
+            if ($writtenRevision !== null) {
+                $result['configurationRevision'] = $writtenRevision;
+            }
         } catch (\Throwable $e) {
             LoggerService::getInstance()->getLogger('main')->warning('AI model cache could not be saved: ' . $e->getMessage());
             $result['cacheSaved'] = false;
         }
     }
+    if (isset($result['modelDetails'])) {
+        $result['modelDetails'] = (object) $result['modelDetails'];
+    }
     aiAdminRespond(200, $result);
 }
 
 if ($action === 'generate_theme_prompt') {
-    $topic = trim((string) ($input['topic'] ?? ''));
-    $result = (new PromptGenerator())->generate($config, $topic);
+    $topic = $input['topic'] ?? null;
+    if (!is_string($topic) || !mb_check_encoding($topic, 'UTF-8') || trim($topic) === '' || mb_strlen(trim($topic)) > AiSchema::NAME_MAX) {
+        aiAdminRespond(400, ['ok' => false, 'message' => 'Enter a theme name of up to ' . AiSchema::NAME_MAX . ' characters.']);
+    }
+    $input += ['prompt' => '', 'negativePrompt' => ''];
+    $prompt = $input['prompt'];
+    $negativePrompt = $input['negativePrompt'];
+    if (!is_string($prompt) || !mb_check_encoding($prompt, 'UTF-8') || mb_strlen($prompt) > AiSchema::PROMPT_MAX) {
+        aiAdminRespond(400, ['ok' => false, 'message' => 'Enter a prompt of up to ' . AiSchema::PROMPT_MAX . ' characters.']);
+    }
+    if (!is_string($negativePrompt) || !mb_check_encoding($negativePrompt, 'UTF-8') || mb_strlen($negativePrompt) > AiSchema::NEGATIVE_PROMPT_MAX) {
+        aiAdminRespond(400, ['ok' => false, 'message' => 'Enter a negative prompt of up to ' . AiSchema::NEGATIVE_PROMPT_MAX . ' characters.']);
+    }
+    $result = (new PromptGenerator())->generate($config, trim($topic), $prompt, $negativePrompt);
     aiAdminRespond(200, $result);
 }
 
@@ -138,11 +130,15 @@ if ($action === 'regenerate_auto_theme') {
 
 if ($action === 'reorder_themes') {
     $orderedIds = $input['orderedIds'] ?? null;
-    if (!is_array($orderedIds)) {
+    $previousIds = $input['previousIds'] ?? null;
+    $validIds = static fn (mixed $ids): bool => is_array($ids) && array_is_list($ids)
+        && array_all($ids, static fn (mixed $id): bool => is_string($id) && $id !== '');
+    if (!$validIds($orderedIds) || !$validIds($previousIds)) {
         aiAdminRespond(400, ['ok' => false, 'errorCode' => 'INVALID_PAYLOAD']);
     }
-    $ids = array_values(array_filter(array_map('strval', $orderedIds), static fn (string $s): bool => $s !== ''));
-    $configStore->reorderThemes($ids);
+    if (!$configStore->reorderThemes($orderedIds, $previousIds)) {
+        aiAdminRespond(409, ['ok' => false, 'errorCode' => 'STALE_ORDER']);
+    }
     aiAdminRespond(200, ['ok' => true]);
 }
 
