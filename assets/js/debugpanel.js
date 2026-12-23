@@ -37,6 +37,16 @@ class DebugPanel {
         this.adminContent = document.querySelector('.adminContent');
         this.debugContent = document.querySelector('.debugcontent');
 
+        // The remote storage queue tab is re-rendered on every refresh, so its
+        // "Restart upload" button is handled by delegation.
+        this.remoteUploadRunning = false;
+        this.remoteUploadMessage = '';
+        this.debugContent.addEventListener('click', (event) => {
+            if (event.target.closest('[data-remote-queue-action="restart"]')) {
+                this.restartRemoteUpload();
+            }
+        });
+
         if (this.buttons.length) {
             this.buttons[0].click();
         }
@@ -79,23 +89,34 @@ class DebugPanel {
                 if (navigationId !== this.currentNavigationId) {
                     return;
                 }
-                const keepOpenProcesses = refreshing && navigationId === 'nav-serverprocesses';
-                const openProcesses = new Set();
-                if (keepOpenProcesses) {
-                    for (const details of this.debugContent.querySelectorAll('details[data-process-id][open]')) {
-                        openProcesses.add(details.dataset.processId);
-                    }
-                }
+                const detailsAttribute =
+                    navigationId === 'nav-remotestoragequeue' ? 'data-queue-entry' : 'data-process-id';
+                const detailsSelector = 'details[' + detailsAttribute + ']';
+                const openDetails = refreshing
+                    ? new Set(
+                          Array.from(this.debugContent.querySelectorAll(detailsSelector + '[open]'), (details) =>
+                              details.getAttribute(detailsAttribute)
+                          )
+                      )
+                    : null;
                 const { scrollLeft, scrollTop } = this.adminContent;
                 this.debugContent.innerHTML = '<pre class="break-all whitespace-pre-wrap">' + html + '</pre>';
-                if (keepOpenProcesses) {
-                    for (const details of this.debugContent.querySelectorAll('details[data-process-id]')) {
-                        details.open = openProcesses.has(details.dataset.processId);
+                if (openDetails) {
+                    for (const details of this.debugContent.querySelectorAll(detailsSelector)) {
+                        details.open = openDetails.has(details.getAttribute(detailsAttribute));
                     }
                 }
-                if (['nav-devlog', 'nav-remotebuzzerlog', 'nav-synctodrivelog'].includes(navigationId)) {
+                this.updateRemoteQueueControls();
+                if (
+                    ['nav-devlog', 'nav-remotebuzzerlog', 'nav-synctodrivelog', 'nav-remotestoragelog'].includes(
+                        navigationId
+                    )
+                ) {
                     this.adminContent.scrollTo(0, this.adminContent.scrollHeight);
-                } else if (refreshing && ['nav-serverprocesses', 'nav-printdb'].includes(navigationId)) {
+                } else if (
+                    refreshing &&
+                    ['nav-serverprocesses', 'nav-printdb', 'nav-remotestoragequeue'].includes(navigationId)
+                ) {
                     this.adminContent.scrollTo(scrollLeft, scrollTop);
                 } else {
                     this.adminContent.scrollTo(0, 0);
@@ -106,6 +127,73 @@ class DebugPanel {
                     this.debugContent.innerHTML = error;
                 }
             });
+    }
+
+    updateRemoteQueueControls() {
+        const button = this.debugContent.querySelector('[data-remote-queue-action="restart"]');
+        if (button) {
+            button.disabled = this.remoteUploadRunning;
+            button.style.opacity = this.remoteUploadRunning ? '0.5' : '';
+            button.style.cursor = this.remoteUploadRunning ? 'wait' : 'pointer';
+        }
+        const status = this.debugContent.querySelector('[data-remote-queue-status]');
+        if (status) {
+            status.textContent = this.remoteUploadMessage;
+        }
+    }
+
+    async postRemoteStorage(endpoint, fields) {
+        const data = new FormData();
+        Object.entries(fields).forEach(([key, value]) => data.append(key, value));
+        data.append(csrf.key, csrf.token);
+        const response = await fetch(environment.publicFolders.api + '/' + endpoint, { method: 'POST', body: data });
+        if (!response.ok) {
+            throw new Error('HTTP ' + response.status);
+        }
+
+        return response.json();
+    }
+
+    async restartRemoteUpload() {
+        if (this.remoteUploadRunning) {
+            return;
+        }
+        const { dataset: messages } = this.debugContent.querySelector('[data-remote-queue-status]');
+        this.remoteUploadRunning = true;
+        this.remoteUploadMessage = messages.running;
+        this.updateRemoteQueueControls();
+
+        // The upload request only returns once the queue is drained: refresh
+        // the table meanwhile so the progress is visible.
+        const refreshIntervalId = setInterval(() => {
+            if (this.currentNavigationId === 'nav-remotestoragequeue' && !this.autorefresh) {
+                this.fetchContent(true);
+            }
+        }, 2000);
+
+        try {
+            await this.postRemoteStorage('remoteStorageAdmin.php', { action: 'retry' });
+            const result = await this.postRemoteStorage('remoteStorageUpload.php', {});
+            if (result.skipped) {
+                this.remoteUploadMessage = messages.disabled;
+            } else if (result.paused) {
+                this.remoteUploadMessage = messages.paused;
+            } else if (result.running) {
+                this.remoteUploadMessage = messages.running;
+            } else {
+                this.remoteUploadMessage = messages.finished;
+            }
+        } catch (error) {
+            this.remoteUploadMessage = messages.restartFailed + ' ' + error.message;
+        } finally {
+            clearInterval(refreshIntervalId);
+            this.remoteUploadRunning = false;
+            if (this.currentNavigationId === 'nav-remotestoragequeue') {
+                await this.fetchContent(true);
+            } else {
+                this.updateRemoteQueueControls();
+            }
+        }
     }
 }
 

@@ -1,0 +1,133 @@
+<?php
+
+/** @var array $config */
+
+require_once __DIR__ . '/../lib/boot.php';
+
+use Photobooth\Enum\FolderEnum;
+use Photobooth\Service\LoggerService;
+use Photobooth\Service\RemoteStorageQueueService;
+use Photobooth\Service\RemoteStorageService;
+
+header('Content-Type: application/json');
+
+/** @return list<string> */
+function sanitizeFileList(mixed $list): array
+{
+    if (!is_string($list)) {
+        return [];
+    }
+
+    $files = [];
+    foreach (explode(',', $list) as $file) {
+        if (preg_match('/^[A-Za-z0-9._-]+$/D', $file) === 1 && $file !== '.' && $file !== '..') {
+            $files[] = $file;
+        }
+    }
+
+    return array_values(array_unique($files));
+}
+
+$logger = LoggerService::getInstance()->getLogger('remotestorage');
+
+try {
+    $queue = RemoteStorageQueueService::getInstance();
+    if (isset($_GET['status'])) {
+        session_write_close();
+        $files = [];
+        foreach ($queue->getStatusForFiles(sanitizeFileList($_GET['files'] ?? null)) as $file => $entry) {
+            $files[$file] = ['status' => $entry['status']];
+        }
+        echo json_encode(['enabled' => (bool) $config['ftp']['enabled'], 'files' => (object) $files]);
+        exit();
+    }
+
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid request.']);
+        exit();
+    }
+
+    checkCsrfOrFail($_POST);
+    session_write_close();
+
+    $response = ['ok' => true, 'drained' => 0, 'running' => false, 'skipped' => false, 'paused' => false];
+    if (!$config['ftp']['enabled']) {
+        $response['skipped'] = true;
+    } elseif (!$queue->acquireDrainLock()) {
+        $response['running'] = true;
+    } else {
+        ignore_user_abort(true);
+        try {
+            $queue->recoverInterrupted();
+            $response['paused'] = $queue->isPaused();
+            if (!$response['paused']) {
+                $remoteStorage = new RemoteStorageService(queueWorker: true);
+                $storageFolder = $remoteStorage->getStorageFolder();
+                $priority = sanitizeFileList($_POST['files'] ?? null);
+                $handled = [];
+                $deadline = hrtime(true) + 12_000_000_000;
+
+                while (count($handled) < 20 && hrtime(true) < $deadline) {
+                    $entry = $queue->claimNext($priority, $handled);
+                    if ($entry === null) {
+                        break;
+                    }
+                    $handled[] = $entry['id'];
+                    $file = $entry['file'];
+
+                    try {
+                        if ($entry['operation'] === 'gallery') {
+                            $remoteStorage->createWebpage();
+                        } elseif ($entry['operation'] === 'delete') {
+                            $remoteStorage->delete($storageFolder . '/images/' . $file);
+                            $remoteStorage->delete($storageFolder . '/thumbs/' . $file);
+                        } else {
+                            $image = @file_get_contents(FolderEnum::IMAGES->absolute() . DIRECTORY_SEPARATOR . $file);
+                            $thumb = @file_get_contents(FolderEnum::THUMBS->absolute() . DIRECTORY_SEPARATOR . $file);
+                            if ($image === false || $thumb === false) {
+                                $queue->markFailed($entry, 'Local photo or thumbnail is missing or unreadable.', true);
+                                continue;
+                            }
+                            $revision = hash('xxh3', $image) . '/' . hash('xxh3', $thumb);
+                            if ($revision !== $entry['revision']) {
+                                $queue->markFailed($entry, 'Local photo or thumbnail changed after enqueue.', true);
+                                continue;
+                            }
+
+                            $remoteStorage->write($storageFolder . '/images/' . $file, $image);
+                            $remoteStorage->write($storageFolder . '/thumbs/' . $file, $thumb);
+                        }
+                    } catch (Throwable $error) {
+                        $detail = RemoteStorageService::describeException($error);
+                        $logger->error('Remote storage job failed', [
+                            'operation' => $entry['operation'],
+                            'file' => $file,
+                            'error' => $detail,
+                        ]);
+                        if ($remoteStorage->isConnectionFailure($error)) {
+                            $queue->releaseClaim($entry, $detail);
+                            $queue->pause();
+                            $response['paused'] = true;
+                            break;
+                        }
+                        $queue->markFailed($entry, $detail);
+                        continue;
+                    }
+
+                    if ($queue->markDone($entry)) {
+                        $response['drained']++;
+                    }
+                }
+            }
+        } finally {
+            $queue->releaseDrainLock();
+        }
+    }
+
+    echo json_encode($response);
+} catch (Throwable $error) {
+    $logger->error('Remote storage queue unavailable', ['error' => $error->getMessage()]);
+    http_response_code(500);
+    echo json_encode(['ok' => false, 'error' => 'Remote storage queue unavailable.']);
+}

@@ -1,0 +1,430 @@
+<?php
+
+namespace Photobooth\Service;
+
+use Photobooth\Utility\PathUtility;
+
+class RemoteStorageQueueService
+{
+    public const STATUS_PENDING = 'pending';
+    public const STATUS_UPLOADING = 'uploading';
+    public const STATUS_DONE = 'done';
+    public const STATUS_FAILED = 'failed';
+
+    private const MAX_ATTEMPTS = 3;
+    private const DONE_RETENTION_SECONDS = 86400;
+    private const CONNECTION_RETRY_SECONDS = 30;
+    private const FILE_HEADER = "<?php http_response_code(404); exit; __halt_compiler();\n";
+
+    private string $queueFile;
+    private string $legacyQueueFile;
+    private string $destination;
+    private bool $createWebpage;
+    /** @var resource|null */
+    private $drainLock = null;
+
+    public function __construct()
+    {
+        $this->queueFile = PathUtility::getAbsolutePath('var/run/remotestorage_queue.php');
+        $this->legacyQueueFile = PathUtility::getAbsolutePath('var/run/remotestorage_queue.json');
+        $this->destination = RemoteStorageService::getInstance()->getDestinationId();
+        $this->createWebpage = ConfigurationService::getInstance()->getConfiguration()['ftp']['create_webpage'];
+    }
+
+    /** @param array<string, string> $revisions Fingerprints of the processed image and thumbnail */
+    public function enqueue(array $revisions): void
+    {
+        if ($revisions === []) {
+            return;
+        }
+        $this->modify(function (array &$data) use ($revisions): void {
+            foreach ($revisions as $file => $revision) {
+                $id = $this->destination . ':' . $file;
+                $previous = $data['entries'][$id] ?? null;
+                if ($previous !== null && $previous['operation'] === 'upload' && $previous['revision'] === $revision) {
+                    continue;
+                }
+                $data['entries'][$id] = $this->newEntry($id, $file, 'upload', $this->destination, $revision, $previous['remoteMayExist'] ?? false);
+            }
+
+            if ($this->createWebpage) {
+                $id = $this->destination . ':';
+                $data['entries'][$id] ??= $this->newEntry($id, '', 'gallery', $this->destination);
+            }
+        });
+    }
+
+    /** Cancel uploads on every tracked destination and queue cleanup wherever a remote copy may exist. */
+    public function delete(array $filenames, bool $deleteRemote): void
+    {
+        $this->modify(function (array &$data) use ($filenames, $deleteRemote): void {
+            $tracked = [];
+            foreach ($data['entries'] as $id => $entry) {
+                if ($entry['operation'] === 'gallery' || !in_array($entry['file'], $filenames, true)) {
+                    continue;
+                }
+                $tracked[$entry['file']] = true;
+                if ($entry['operation'] === 'delete') {
+                    continue;
+                }
+                if ($deleteRemote && $entry['remoteMayExist']) {
+                    $data['entries'][$id] = $this->newEntry($id, $entry['file'], 'delete', $entry['destination'], remoteMayExist: true);
+                } else {
+                    unset($data['entries'][$id]);
+                }
+            }
+
+            if ($deleteRemote) {
+                foreach ($filenames as $file) {
+                    if (!isset($tracked[$file])) {
+                        // Photos uploaded before queue tracking may still exist remotely.
+                        $id = $this->destination . ':' . $file;
+                        $data['entries'][$id] = $this->newEntry($id, $file, 'delete', $this->destination, remoteMayExist: true);
+                    }
+                }
+            }
+        });
+    }
+
+    public function recoverInterrupted(): void
+    {
+        $this->modify(function (array &$data): void {
+            foreach ($data['entries'] as &$entry) {
+                if ($entry['status'] === self::STATUS_UPLOADING) {
+                    // The drain lock proves no worker can still own this claim.
+                    $entry['status'] = self::STATUS_PENDING;
+                    $entry['attempts'] = max(0, $entry['attempts'] - 1);
+                    $entry['updatedAt'] = time();
+                }
+            }
+        });
+    }
+
+    /**
+     * @param string[] $priority
+     * @param string[] $exclude
+     */
+    public function claimNext(array $priority = [], array $exclude = []): ?array
+    {
+        $claimed = null;
+        $this->modify(function (array &$data) use ($priority, $exclude, &$claimed): void {
+            $pending = array_filter(
+                $data['entries'],
+                fn (array $entry): bool => $entry['status'] === self::STATUS_PENDING
+                    && !$this->isBlocked($entry)
+                    && !in_array($entry['id'], $exclude, true)
+            );
+            $id = array_key_first($pending);
+            foreach ($priority as $file) {
+                $preferred = $this->destination . ':' . $file;
+                if (isset($pending[$preferred])) {
+                    $id = $preferred;
+                    break;
+                }
+            }
+            if ($id === null) {
+                return;
+            }
+
+            $entry = &$data['entries'][$id];
+            $entry['status'] = self::STATUS_UPLOADING;
+            $entry['attempts']++;
+            $entry['updatedAt'] = time();
+            if ($entry['operation'] === 'upload') {
+                $entry['remoteMayExist'] = true;
+            }
+            $claimed = $entry;
+        });
+
+        return $claimed;
+    }
+
+    public function markDone(array $entry): bool
+    {
+        return $this->completeClaim($entry, static function (array &$current): void {
+            $current['status'] = self::STATUS_DONE;
+            $current['error'] = null;
+            $current['uploadedAt'] = time();
+        });
+    }
+
+    public function markFailed(array $entry, string $error, bool $terminal = false): void
+    {
+        $this->completeClaim($entry, static function (array &$current) use ($error, $terminal): void {
+            $current['status'] = $terminal || $current['attempts'] >= self::MAX_ATTEMPTS ? self::STATUS_FAILED : self::STATUS_PENDING;
+            $current['error'] = $error;
+        });
+    }
+
+    public function releaseClaim(array $entry, string $error): void
+    {
+        $this->completeClaim($entry, static function (array &$current) use ($error): void {
+            $current['status'] = self::STATUS_PENDING;
+            $current['attempts'] = max(0, $current['attempts'] - 1);
+            $current['error'] = $error;
+        });
+    }
+
+    public function pause(): void
+    {
+        $this->modify(function (array &$data): void {
+            $data['pausedUntil'][$this->destination] = time() + self::CONNECTION_RETRY_SECONDS;
+        });
+    }
+
+    public function isPaused(): bool
+    {
+        return ($this->read()['pausedUntil'][$this->destination] ?? 0) > time();
+    }
+
+    public function retryFailed(?string $filename = null): int
+    {
+        $count = 0;
+        $this->modify(function (array &$data) use ($filename, &$count): void {
+            unset($data['pausedUntil'][$this->destination]);
+            foreach ($data['entries'] as &$entry) {
+                if ($entry['status'] !== self::STATUS_FAILED || $this->isBlocked($entry)
+                    || ($filename !== null && $entry['file'] !== $filename)) {
+                    continue;
+                }
+                $entry['status'] = self::STATUS_PENDING;
+                $entry['attempts'] = 0;
+                $entry['error'] = null;
+                $entry['updatedAt'] = time();
+                $count++;
+            }
+        });
+
+        return $count;
+    }
+
+    public function clearFinished(): int
+    {
+        $count = 0;
+        $this->modify(static function (array &$data) use (&$count): void {
+            foreach ($data['entries'] as $id => $entry) {
+                if (in_array($entry['status'], [self::STATUS_DONE, self::STATUS_FAILED], true)) {
+                    unset($data['entries'][$id]);
+                    $count++;
+                }
+            }
+        });
+
+        return $count;
+    }
+
+    public function getStatusForFiles(array $filenames): array
+    {
+        $entries = $this->read()['entries'];
+        $result = [];
+        foreach ($filenames as $file) {
+            $entry = $entries[$this->destination . ':' . $file] ?? null;
+            $result[$file] = [
+                'status' => $entry !== null && $entry['operation'] === 'upload' ? $entry['status'] : 'unknown',
+            ];
+        }
+
+        return $result;
+    }
+
+    public function getCounts(?array $entries = null): array
+    {
+        $counts = [self::STATUS_PENDING => 0, self::STATUS_UPLOADING => 0, self::STATUS_DONE => 0, self::STATUS_FAILED => 0, 'blocked' => 0];
+        foreach ($entries ?? $this->getEntries() as $entry) {
+            $counts[$entry['blocked'] ? 'blocked' : $entry['status']]++;
+        }
+
+        return $counts;
+    }
+
+    public function getEntries(): array
+    {
+        $entries = $this->read()['entries'];
+        return array_values(array_map(function (array $entry): array {
+            $entry['blocked'] = $entry['status'] !== self::STATUS_DONE && $this->isBlocked($entry);
+            $entry['destinationUnknown'] = $entry['destination'] === '';
+            $entry['galleryDisabled'] = $entry['operation'] === 'gallery' && !$this->createWebpage;
+            unset($entry['id'], $entry['destination'], $entry['revision']);
+            return $entry;
+        }, $entries));
+    }
+
+    public function acquireDrainLock(): bool
+    {
+        $handle = fopen(PathUtility::getAbsolutePath('var/run/remotestorage_drain.lock'), 'c');
+        if ($handle === false) {
+            throw new \RuntimeException('Unable to open remote storage drain lock.');
+        }
+        if (!flock($handle, LOCK_EX | LOCK_NB)) {
+            fclose($handle);
+            return false;
+        }
+        $this->drainLock = $handle;
+
+        return true;
+    }
+
+    public function releaseDrainLock(): void
+    {
+        if ($this->drainLock !== null) {
+            fclose($this->drainLock);
+            $this->drainLock = null;
+        }
+    }
+
+    private function isBlocked(array $entry): bool
+    {
+        return $entry['destination'] !== $this->destination || ($entry['operation'] === 'gallery' && !$this->createWebpage);
+    }
+
+    private function newEntry(string $id, string $file, string $operation, string $destination, string $revision = '', bool $remoteMayExist = false): array
+    {
+        $now = time();
+
+        return [
+            'id' => $id,
+            'file' => $file,
+            'operation' => $operation,
+            'destination' => $destination,
+            'revision' => $revision,
+            'remoteMayExist' => $remoteMayExist,
+            'status' => self::STATUS_PENDING,
+            'attempts' => 0,
+            'error' => null,
+            'enqueuedAt' => $now,
+            'updatedAt' => $now,
+            'uploadedAt' => null,
+        ];
+    }
+
+    private function completeClaim(array $claim, callable $complete): bool
+    {
+        $completed = false;
+        $this->modify(static function (array &$data) use ($claim, $complete, &$completed): void {
+            $id = $claim['id'];
+            $entry = $data['entries'][$id] ?? null;
+            if ($entry === null || $entry['status'] !== self::STATUS_UPLOADING
+                || $entry['operation'] !== $claim['operation'] || $entry['revision'] !== $claim['revision']) {
+                return;
+            }
+            $complete($entry);
+            $entry['updatedAt'] = time();
+            $data['entries'][$id] = $entry;
+            $completed = true;
+        });
+
+        return $completed;
+    }
+
+    private function read(): array
+    {
+        $lock = $this->lock(LOCK_SH);
+        try {
+            return $this->readLocked();
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    private function modify(callable $mutator): void
+    {
+        $lock = $this->lock(LOCK_EX);
+        try {
+            $original = $this->readLocked();
+            $data = $original;
+            foreach ($data['entries'] as $id => $entry) {
+                if ($entry['status'] === self::STATUS_DONE && $entry['updatedAt'] < time() - self::DONE_RETENTION_SECONDS) {
+                    unset($data['entries'][$id]);
+                }
+            }
+            $mutator($data);
+
+            if ($data !== $original || is_file($this->legacyQueueFile)) {
+                $this->writeLocked($data);
+            }
+            if (is_file($this->legacyQueueFile)) {
+                unlink($this->legacyQueueFile);
+            }
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    /**
+     * @param LOCK_EX|LOCK_SH $operation
+     * @return resource
+     */
+    private function lock(int $operation)
+    {
+        $lock = fopen($this->queueFile . '.lock', 'c');
+        if ($lock === false) {
+            throw new \RuntimeException('Unable to open remote storage queue lock.');
+        }
+        if (!flock($lock, $operation)) {
+            fclose($lock);
+            throw new \RuntimeException('Unable to lock remote storage queue.');
+        }
+
+        return $lock;
+    }
+
+    private function readLocked(): array
+    {
+        clearstatcache();
+        $data = ['entries' => [], 'pausedUntil' => []];
+        if (is_file($this->queueFile)) {
+            $contents = file_get_contents($this->queueFile);
+            if ($contents === false || !str_starts_with($contents, self::FILE_HEADER)) {
+                throw new \RuntimeException('Unable to read remote storage queue.');
+            }
+            return $this->decode(substr($contents, strlen(self::FILE_HEADER)));
+        }
+        if (is_file($this->legacyQueueFile)) {
+            $contents = file_get_contents($this->legacyQueueFile);
+            if ($contents === false) {
+                throw new \RuntimeException('Unable to read legacy remote storage queue.');
+            }
+            foreach ($this->decode($contents)['entries'] as $file => $entry) {
+                // Old queue rows have no destination. Never guess where to send these photos.
+                $id = ':' . $file;
+                $data['entries'][$id] = array_replace(
+                    $this->newEntry($id, (string) $file, 'upload', ''),
+                    array_intersect_key($entry, array_flip(['status', 'attempts', 'error', 'enqueuedAt', 'updatedAt', 'uploadedAt'])),
+                    ['remoteMayExist' => $entry['attempts'] > 0]
+                );
+            }
+        }
+
+        return $data;
+    }
+
+    private function decode(string $contents): array
+    {
+        $data = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !is_array($data['entries'] ?? null)) {
+            throw new \RuntimeException('Invalid remote storage queue.');
+        }
+
+        return $data;
+    }
+
+    private function writeLocked(array $data): void
+    {
+        $encoded = self::FILE_HEADER . json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+        $temporary = $this->queueFile . '.' . bin2hex(random_bytes(8)) . '.php';
+        try {
+            if (file_put_contents($temporary, $encoded) !== strlen($encoded) || !rename($temporary, $this->queueFile)) {
+                throw new \RuntimeException('Unable to save remote storage queue.');
+            }
+        } finally {
+            if (is_file($temporary)) {
+                unlink($temporary);
+            }
+        }
+    }
+
+    public static function getInstance(): self
+    {
+        return $GLOBALS[self::class] ??= new self();
+    }
+}

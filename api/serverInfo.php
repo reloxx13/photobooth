@@ -4,14 +4,20 @@
 
 require_once __DIR__ . '/../admin/admin_boot.php';
 
+use Photobooth\Environment;
+use Photobooth\Service\LanguageService;
 use Photobooth\Service\PrintManagerService;
+use Photobooth\Service\RemoteStorageQueueService;
 use Photobooth\Utility\PathUtility;
+use Photobooth\Utility\QrCodeUtility;
 
 header('Content-Type: application/json');
 
 function handleDebugPanel(string $content, array $config): string|false
 {
     switch ($content) {
+        case 'nav-environmentinfo':
+            return getEnvironmentInfo();
         case 'nav-devlog':
             return readFileContents(PathUtility::getAbsolutePath('var/log/main.log'));
         case 'nav-remotebuzzerlog':
@@ -20,6 +26,8 @@ function handleDebugPanel(string $content, array $config): string|false
             return readFileContents(PathUtility::getAbsolutePath('var/log/synctodrive.log'));
         case 'nav-remotestoragelog':
             return readFileContents(PathUtility::getAbsolutePath('var/log/remotestorage.log'));
+        case 'nav-remotestoragequeue':
+            return getRemoteStorageQueueHtml();
         case 'nav-rembglog':
             return readFileContents(PathUtility::getAbsolutePath('var/log/rembg.log'));
         case 'nav-myconfig':
@@ -62,6 +70,10 @@ function handleDebugPanel(string $content, array $config): string|false
  */
 function getServerProcessesHtml(): string
 {
+    if (PHP_OS_FAMILY !== 'Linux' || !function_exists('shell_exec')) {
+        return 'Unable to read the process list.';
+    }
+
     $columns = ['USER', 'PID', 'PPID', '%CPU', '%MEM', 'STIME', 'TTY', 'TIME', 'COMMAND'];
     // Same columns as `ps -ef` plus CPU/memory usage; user:32 avoids
     // truncated user names, which would break the column split.
@@ -103,6 +115,94 @@ function getServerProcessesHtml(): string
     return $html;
 }
 
+function getRemoteStorageQueueHtml(): string
+{
+    $queue = RemoteStorageQueueService::getInstance();
+    $entries = $queue->getEntries();
+    $counts = $queue->getCounts($entries);
+
+    $language = LanguageService::getInstance();
+    $html = '<h2 class="center">' . htmlspecialchars($language->translate('remotestoragequeue')) . '</h2>' . "\r\n";
+    $countParts = [];
+    foreach ($counts as $status => $count) {
+        $countParts[] = $status . ': ' . $count;
+    }
+    $html .= '<p class="center">' . htmlspecialchars(implode(' | ', $countParts), ENT_QUOTES) . '</p>' . "\r\n";
+
+    $unfinished = (int) ($counts[RemoteStorageQueueService::STATUS_PENDING] ?? 0)
+        + (int) ($counts[RemoteStorageQueueService::STATUS_UPLOADING] ?? 0)
+        + (int) ($counts[RemoteStorageQueueService::STATUS_FAILED] ?? 0);
+    $html .= '<div style="text-align: center; white-space: normal; font-family: inherit;">';
+    if ($unfinished > 0) {
+        $html .= '<button type="button" data-remote-queue-action="restart"'
+            . ' style="padding: 0.5rem 1.25rem; border-radius: 0.5rem; border: 0; cursor: pointer; font-weight: bold;'
+            . ' color: #fff; background-color: var(--brand-1, #1B3FAA);">'
+            . htmlspecialchars($language->translate('remotestoragequeue:retry')) . '</button>';
+    }
+    $html .= '<div data-remote-queue-status role="status" style="margin: 0.5rem 0;"';
+    foreach (['disabled', 'finished', 'paused', 'restart_failed', 'running'] as $message) {
+        $html .= ' data-' . str_replace('_', '-', $message) . '="'
+            . htmlspecialchars($language->translate('remotestoragequeue:' . $message)) . '"';
+    }
+    $html .= '></div></div>';
+
+    if (empty($entries)) {
+        return $html . '<p class="center">' . htmlspecialchars($language->translate('remotestoragequeue:empty')) . '</p>';
+    }
+
+    // newest first: during an event the recent activity is what matters
+    uasort($entries, fn ($a, $b) => ($b['enqueuedAt'] ?? 0) <=> ($a['enqueuedAt'] ?? 0));
+
+    $statusColors = [
+        RemoteStorageQueueService::STATUS_PENDING => '#6b7280',
+        RemoteStorageQueueService::STATUS_UPLOADING => '#b45309',
+        RemoteStorageQueueService::STATUS_DONE => '#1a7f37',
+        RemoteStorageQueueService::STATUS_FAILED => '#b42318',
+        'blocked' => '#b42318',
+    ];
+
+    // The debug panel wraps the content in <pre class="break-all whitespace-pre-wrap">:
+    // reset word breaking and white space for the table, otherwise every cell is
+    // broken character by character and the long error text takes all the width.
+    $cell = 'padding: 0.25rem 0.75rem; border-bottom: 1px solid #e5e7eb; vertical-align: top;';
+    $fixed = $cell . ' white-space: nowrap;';
+    $html .= '<table style="width: 100%; border-collapse: collapse; word-break: normal; white-space: normal;">';
+    $html .= '<thead><tr>';
+    foreach (['File' => 'left', 'Operation' => 'left', 'Status' => 'center', 'Attempts' => 'center', 'Queued at' => 'center', 'Finished at' => 'center', 'Error' => 'left'] as $column => $align) {
+        $html .= '<th style="' . $fixed . ' text-align: ' . $align . ';">' . $column . '</th>';
+    }
+    $html .= '</tr></thead>';
+    $html .= '<tbody>';
+    foreach ($entries as $entry) {
+        $file = (string) ($entry['file'] ?? '');
+        $operation = (string) ($entry['operation'] ?? 'upload');
+        $status = !empty($entry['blocked']) ? 'blocked' : (string) ($entry['status'] ?? 'unknown');
+        $color = $statusColors[$status] ?? '#6b7280';
+        $statusLabel = $status;
+        if ($status === 'blocked') {
+            $statusKey = $entry['destinationUnknown'] ? 'unknown_destination' : 'blocked';
+            if ($entry['galleryDisabled']) {
+                $statusKey = 'gallery_disabled';
+            }
+            $statusLabel = $language->translate('remotestoragequeue:' . $statusKey);
+        }
+        $detailsId = $operation . ':' . $file . ':' . ($entry['enqueuedAt'] ?? '');
+        $html .= '<tr>';
+        $html .= '<td style="' . $fixed . '">' . htmlspecialchars($file) . '</td>';
+        $html .= '<td style="' . $fixed . '">' . htmlspecialchars($operation) . '</td>';
+        $html .= '<td style="' . $cell . ' text-align: center;"><span style="color:' . $color . '; font-weight: bold;">' . htmlspecialchars($statusLabel) . '</span></td>';
+        $html .= '<td style="' . $fixed . ' text-align: center;">' . (int) ($entry['attempts'] ?? 0) . '</td>';
+        $html .= '<td style="' . $fixed . ' text-align: center;">' . formatQueueTimestamp($entry['enqueuedAt'] ?? null) . '</td>';
+        $html .= '<td style="' . $fixed . ' text-align: center;">' . formatQueueTimestamp($entry['uploadedAt'] ?? null) . '</td>';
+        $html .= '<td style="' . $cell . ' width: 100%;">' . formatQueueError((string) ($entry['error'] ?? ''), $detailsId) . '</td>';
+        $html .= '</tr>';
+    }
+    $html .= '</tbody>';
+    $html .= '</table>' . "\r\n";
+
+    return $html;
+}
+
 function formatProcessCommand(string $command, int $pid): string
 {
     $maxLength = 160;
@@ -115,6 +215,112 @@ function formatProcessCommand(string $command, int $pid): string
     return '<details data-process-id="' . $pid . '"><summary style="cursor: pointer;">' . $preview . '...</summary>'
         . '<div style="margin-top: 0.25rem; font-size: 0.85em; color: #6b7280;">' . $escapedCommand . '</div>'
         . '</details>';
+}
+
+/**
+ * Show the root cause of an upload error on one line and keep the full
+ * message (which repeats the remote path and the whole exception chain)
+ * in a collapsible block, so it does not take over the queue table.
+ */
+function formatQueueError(string $error, string $detailsId): string
+{
+    $error = trim($error);
+    if ($error === '') {
+        return '';
+    }
+
+    // Exception chains are joined with " <- ": the last part is the root cause,
+    // and its text after the last ": " is usually the short reason.
+    $parts = explode(' <- ', $error);
+    $cause = trim((string) end($parts));
+    $position = strrpos($cause, ': ');
+    if ($position !== false && strlen($cause) - $position > 12) {
+        $cause = substr($cause, $position + 2);
+    }
+    if (strlen($cause) > 90) {
+        $cause = mb_strcut($cause, 0, 87, 'UTF-8') . '...';
+    }
+
+    if ($cause === $error) {
+        return htmlspecialchars($error);
+    }
+
+    return '<details data-queue-entry="' . htmlspecialchars($detailsId) . '"><summary style="cursor: pointer;">' . htmlspecialchars($cause) . '</summary>'
+        . '<div style="margin-top: 0.25rem; font-size: 0.85em; word-break: break-all; color: #6b7280;">' . htmlspecialchars($error) . '</div>'
+        . '</details>';
+}
+
+function formatQueueTimestamp(mixed $timestamp): string
+{
+    if (!is_numeric($timestamp) || (int) $timestamp <= 0) {
+        return '-';
+    }
+
+    return date('Y-m-d H:i:s', (int) $timestamp);
+}
+
+function getEnvironmentInfo(): string
+{
+    // rendered via innerHTML in the debug panel; SSIDs and interface
+    // descriptions are externally controlled strings, so every dynamic
+    // string is escaped individually (the output contains QR <img> tags)
+    $lines = [];
+    $lines[] = 'Operating system: ' . (PHP_OS_FAMILY === 'Darwin' ? 'macOS' : PHP_OS_FAMILY);
+    $lines[] = 'PHP version:      ' . PHP_VERSION;
+    $lines[] = 'Request URL:      ' . PathUtility::getPublicPath('', true);
+    $lines[] = '';
+    $lines[] = 'Network interfaces (addresses to reach this machine, e.g. via SSH/VNC):';
+    $lines[] = '';
+    $html = htmlspecialchars(implode("\r\n", $lines)) . "\r\n";
+
+    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $port = (string) ($_SERVER['SERVER_PORT'] ?? '');
+    $portSuffix = '';
+    if ($port !== '' && !($scheme === 'http' && $port === '80') && !($scheme === 'https' && $port === '443')) {
+        $portSuffix = ':' . $port;
+    }
+    $basePath = PathUtility::getBaseUrl();
+
+    $interfaces = Environment::getNetworkInterfaces();
+    if (empty($interfaces)) {
+        $html .= 'No network interface information available.' . "\r\n";
+    }
+    foreach ($interfaces as $name => $interface) {
+        $block = [];
+        $block[] = '################################';
+        $title = 'Interface: ' . $name . ' (' . ($interface['up'] ? 'up' : 'down') . ')';
+        if ($interface['description'] !== null && $interface['description'] !== $name) {
+            $title .= ' - ' . $interface['description'];
+        }
+        $block[] = $title;
+        if ($interface['ssid'] !== null) {
+            $block[] = 'Wi-Fi network (SSID): ' . $interface['ssid'];
+        }
+        $html .= htmlspecialchars(implode("\r\n", $block)) . "\r\n";
+
+        foreach ($interface['addresses'] as $address) {
+            $line = str_pad($address['family'] . ':', 6) . '  ' . $address['address'];
+            if ($address['network'] !== null) {
+                $line .= '   (network: ' . $address['network'] . ')';
+            }
+            $html .= htmlspecialchars($line, ENT_QUOTES) . "\r\n";
+
+            if ($interface['up']) {
+                $host = $address['family'] === 'IPv6' ? '[' . $address['address'] . ']' : $address['address'];
+                $url = $scheme . '://' . $host . $portSuffix . $basePath;
+                $html .= htmlspecialchars('Direct URL (requires network access to this interface): ' . $url) . "\r\n";
+                try {
+                    $qr = QrCodeUtility::create($url, '', 200, 10);
+                    $html .= '<img src="data:' . htmlspecialchars($qr->getMimeType(), ENT_QUOTES) . ';base64,' . base64_encode($qr->getString()) . '" width="140" height="140" alt="' . htmlspecialchars($url, ENT_QUOTES) . '" style="margin: 4px 0 8px;" />' . "\r\n";
+                } catch (\Throwable $e) {
+                    $html .= htmlspecialchars('QR code generation failed: ' . $e->getMessage(), ENT_QUOTES) . "\r\n";
+                }
+            }
+        }
+        $html .= '----------------' . "\r\n";
+    }
+
+    return $html;
 }
 
 function getLatestCommits(): string|false
