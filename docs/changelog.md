@@ -23,7 +23,7 @@ Please read the license notice [here](https://github.com/PhotoboothProject/photo
 - The admin media reset clears queued FTP/SFTP jobs and retry history.
 - With original image retention enabled, FTP/SFTP also uploads the unprocessed captures to `originals/`, including individual collage shots.
 - AI results saved before post-processing also upload to `originals/` when original image retention is enabled, including the individual AI images of a collage.
-- Configure remote storage with an explicit path, public URL, and photo QR link. Existing FTP/SFTP settings migrate automatically.
+- Configure remote storage with an explicit path, public URL, and photo QR link. Existing FTP/SFTP settings migrate automatically. See the [FTP/SFTP guide](faq/remote-storage.md).
 - The debug panel lists local network interfaces and generates QR codes for their Photobooth addresses.
 - Virtual keyboard for email (layouts/colors, toggle), multi-recipient email, and configurable email fields.
 - Uploadable/optional private keying backgrounds; configurable rotation ranges; CollageLayoutEnum; adjustable collage video previews; collage color presets; auto-enable background/frame and preview toggles; placeholder limits.
