@@ -224,6 +224,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../faq/go2rtc-troubleshooting/">GO2RTC Troubleshooting</a>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../faq/ai-themes/">AI Themes</a>
+                  </li>
               </ul>
               <p class="caption"><span class="caption-text">Customize & Extend</span></p>
               <ul>
@@ -295,6 +297,14 @@ An updated FAQ can always be found at <a href="http://localhost/faq">localhost/f
 </ul>
 <p><strong>Features</strong></p>
 <ul>
+<li>Add AI theme support.</li>
+<li>Queue FTP/SFTP uploads and remote deletions in the background. Captures and local previews stay available during outages. Use <strong>Retry all</strong> for queued and failed jobs or use the retry icon to rerun a single job, including a completed one, in the debug panel.</li>
+<li>FTP/SFTP retries back off during outages. Set the maximum delay or use manual retry after a connection failure.</li>
+<li>The admin media reset clears queued FTP/SFTP jobs and retry history.</li>
+<li>With original image retention enabled, FTP/SFTP also uploads the unprocessed captures to <code>originals/</code>, including individual collage shots.</li>
+<li>AI results saved before post-processing also upload to <code>originals/</code> when original image retention is enabled, including the individual AI images of a collage.</li>
+<li>Configure remote storage with an explicit path, public URL, and photo QR link. Existing FTP/SFTP settings migrate automatically.</li>
+<li>The debug panel lists local network interfaces and generates QR codes for their Photobooth addresses.</li>
 <li>Virtual keyboard for email (layouts/colors, toggle), multi-recipient email, and configurable email fields.</li>
 <li>Uploadable/optional private keying backgrounds; configurable rotation ranges; CollageLayoutEnum; adjustable collage video previews; collage color presets; auto-enable background/frame and preview toggles; placeholder limits.</li>
 <li>Startpage text positioning with centered, left, and right placements across top, middle, and bottom, including centered-logo fallback handling.</li>

@@ -94,6 +94,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#how-do-i-set-up-the-screensaver">How do I set up the screensaver?</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#how-do-i-set-up-ai-themes">How do I set up AI Themes?</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#how-to-change-the-language">How to change the language?</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#how-to-update-or-add-translations">How to update or add translations?</a>
@@ -222,6 +224,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="go2rtc-troubleshooting/">GO2RTC Troubleshooting</a>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="ai-themes/">AI Themes</a>
+                  </li>
               </ul>
               <p class="caption"><span class="caption-text">Customize & Extend</span></p>
               <ul>
@@ -302,6 +306,9 @@ Changed options are stored inside <code>config/my.config.inc.php</code> to preve
 <hr />
 <h2 id="how-do-i-set-up-the-screensaver">How do I set up the screensaver?</h2>
 <p>Use the Admin Panel → General → Screensaver and follow <a href="screensaver/">Screensaver function</a> for modes, file locations, and timing tips.</p>
+<hr />
+<h2 id="how-do-i-set-up-ai-themes">How do I set up AI Themes?</h2>
+<p>Go to <strong>Admin → AI</strong> to get started. The <a href="ai-themes/">AI Themes guide</a> compares all seven providers and explains how to set up and test a theme.</p>
 <hr />
 <h2 id="how-to-change-the-language">How to change the language?</h2>
 <p>Open <a href="http://localhost/admin">http://localhost/admin</a> (
@@ -510,34 +517,81 @@ Terminal=false
 </code></pre>
 <hr />
 <h2 id="how-does-the-connection-to-the-ftp-server-work">How does the connection to the FTP server work?</h2>
-<p>The connection to the FTP server needs 4 distinct properties.</p>
+<p>Photobooth shows the local photo as soon as it's ready and uploads the photo and thumbnail over FTP or SFTP in the background. The kiosk checks for queued work at startup and every 30 seconds while it stays open. A server on the local network works without internet access.</p>
+<p><strong>Connection</strong></p>
 <ul>
-<li><code>baseURL</code> which is the url where all requests will be made</li>
-<li><code>port</code> for ssl connection (the default value is 21)</li>
-<li><code>username</code> the username of the user authorized to interact to the FTP server</li>
-<li><code>password</code> the password of the user</li>
+<li>Set <code>type</code> to FTP or SFTP.</li>
+<li>Enter the server name or IP address in <code>host</code>, without a protocol or path. For example, enter <code>ftp.example.com</code>.</li>
+<li>Set the server's <code>port</code>. The usual ports are 21 for FTP and 22 for SFTP.</li>
+<li>Enter the server account's <code>username</code> and <code>password</code>.</li>
 </ul>
-<p>With these four variables you can test the connection to the FTP server to check if everything is alright.</p>
-<p>The next variables are for the place where you want the pictures to be stored:</p>
+<p>Use <em>Test connection</em> to check the login with the values in the form and preview the destination folder and an example QR link. Photobooth checks write access to that folder when it uploads a file.</p>
+<p><strong>Where the files are stored</strong></p>
 <ul>
-<li><code>baseFolder</code> is the folder of your website (if you have multiple websites living on the server with this property you can choose on which of these the file should be stored)</li>
-<li><code>folder</code> the folder dedicated to the upload of the files</li>
-<li><code>title</code> if you are doing an event you can set the title of the event to create another folder (the system will slugify the string)</li>
+<li>Set <code>title</code> to the event name you want shown on the gallery page.</li>
+<li>Set <code>path</code> to the destination relative to the root of your FTP account, for example <code>www.example.com/photobooth/%title%</code>.</li>
 </ul>
-<p>In the end the processed picture, and the thumbnails, will be uploaded in the folder according to these variables.</p>
-<p>If you have a website, you can use the following variables to generate the qr codes that will point to the photos uploaded to the ftp server</p>
+<p>The path accepts one placeholder, <code>%title%</code>. Use it to get a folder per event. For example, Photobooth turns <code>My Event</code> into <code>my-event</code>. It creates missing folders and puts photos in <code>&lt;path&gt;/images</code> and thumbnails in <code>&lt;path&gt;/thumbs</code>.</p>
+<p>When <strong>Keep original images in tmp folder</strong> is on, Photobooth also uploads the original captures and AI results saved before post-processing from <code>data/tmp/</code> to <code>originals/</code>, including the individual images of a collage. The gallery and photo QR links use the processed images.</p>
+<p>After a connection failure, Photobooth waits 30 seconds before trying again. The delay doubles after each failed connection up to the configured maximum. A successful remote operation resets the delay. New captures and other kiosk tabs share the same pause for that destination.</p>
 <ul>
-<li><code>useForQr</code> to enable this functionality</li>
-<li><code>website</code> accessible from the internet, it will be the base of the qr code link</li>
-<li><code>urlTemplate</code> starting from the previous set of variables, you have to define the template which will be used to generate the qrcode link (each variable should be written whit '%' before e.g. %website/%folder/%date)</li>
+<li><code>retry_automatic</code> is enabled by default. Turn it off to hold queued work after a connection failure until you retry it manually.</li>
+<li><code>retry_max_delay_minutes</code> caps the automatic delay. The default is 15 minutes and the allowed range is 1 to 60 minutes.</li>
 </ul>
-<p>Last but not least you can upload a php file on the <code>title</code> folder on the FTP server to create an online gallery which is updated with every new picture (and collage) taken.
-The variable to manage this feature are the following:</p>
+<p>In <strong>Admin → Debug → Remote storage queue</strong>, you can see when the next attempt is due or whether the queue is waiting for a manual retry. <strong>Retry all</strong> resumes pending jobs and requeues failed ones, including gallery setup. To rerun a single job, click the retry icon in its row. This also works for completed jobs still in the table. The row shows <code>retry</code> as soon as you click and then updates with the queue status. File errors have up to three attempts. Connection failures leave those attempts available.</p>
+<p>If you change the host, account, or upload path, restore the old settings to run jobs for that destination. Photobooth keeps the destination after an upload drops off the debug list, so it can still delete the remote copy later. Chroma captures hidden by <code>keying.show_all</code> stay local.</p>
+<p><strong>QR code</strong></p>
 <ul>
-<li><code>create_webpage</code> to enable this functionality</li>
-<li><code>template_location</code> which is the location of the index.php file, which is formatted with the title of the current event and uploaded to the FTP server</li>
+<li>Set <code>url</code> to the remote folder's web address, for example <code>https://example.com/photobooth/%title%</code>. A local network address works if guests can reach it from their phones. Leave <code>url</code> empty to use the standard Photobooth QR setting.</li>
+<li>Set <code>qr_link</code> to the part that goes after <code>url</code>. Photobooth replaces <code>%file%</code> with the filename.<ul>
+<li><code>/images/%file%</code> is the default and opens the image file once it has uploaded.</li>
+<li><code>/?photo=%file%</code> opens the photo in the gallery. If you already host a gallery, update its remote <code>index.php</code> to a template that supports this link before changing the format.</li>
+<li>Leave <code>qr_link</code> empty to open the gallery without selecting a photo.</li>
 </ul>
-<p>In the end you can enable the <code>delete</code> functionality that will delete photos (and collages) from the ftp server when they are deleted from the photobooth gallery (no admin reset)</p>
+</li>
+</ul>
+<p>When remote storage is enabled and you set <code>url</code>, the result QR shows an upload status icon for queued photos. Guests can scan before the upload finishes. With the direct image link, they may need to reload the page once the photo is available. For <code>/?photo=%file%</code> links, the bundled gallery sends <code>Cache-Control: no-store</code> while the requested photo is missing. Videos and their generated GIFs, collages, and frames use the standard QR target in <code>qr[url]</code>.</p>
+<p>With the examples above and the title <code>My Event</code>, a picture is uploaded to <code>/www.example.com/photobooth/my-event/images/&lt;file&gt;</code> and its QR code points to <code>https://example.com/photobooth/my-event/images/&lt;file&gt;</code>.</p>
+<p><strong>Online gallery</strong></p>
+<p>Photobooth can put a PHP gallery in the remote folder. New photos and collages appear there as they upload.</p>
+<ul>
+<li>Turn on <code>create_webpage</code> to set up the gallery.</li>
+<li>Set <code>template_location</code> to the PHP file to upload as the gallery's index.php. You can use your own template.</li>
+<li>To override the generated gallery settings, set <code>template_config_location</code> to a PHP file that returns an array. The default is <code>private/template/config.inc.php</code>.</li>
+</ul>
+<p>Deleting a photo or collage from the local gallery cancels its pending uploads. Turn on <code>delete</code> to have Photobooth also queue removal of any remote copies. Resetting media in the admin panel clears the whole queue and its retry state immediately and keeps any remote copies. A transfer that's already running can finish. It won't reappear in the queue.</p>
+<p><strong>Upgrading from an older version</strong></p>
+<p>Photobooth migrates the old settings when it loads the configuration. If you already set a new option, Photobooth keeps that value.</p>
+<table>
+<thead>
+<tr>
+<th>Old setting</th>
+<th>New setting</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>baseURL</code></td>
+<td><code>host</code></td>
+</tr>
+<tr>
+<td><code>baseFolder</code> + <code>folder</code> + title folder</td>
+<td><code>path</code>, e.g. <code>&lt;baseFolder&gt;/&lt;folder&gt;/%title%</code></td>
+</tr>
+<tr>
+<td><code>website</code> + <code>urlTemplate</code></td>
+<td><code>url</code>, e.g. <code>&lt;website&gt;/&lt;folder&gt;/%title%</code></td>
+</tr>
+<tr>
+<td><code>useForQr</code></td>
+<td><code>url</code> stays empty when disabled, preserving local QR codes</td>
+</tr>
+<tr>
+<td><code>qr.append_filename</code> disabled</td>
+<td><code>qr_link</code> empty, the QR code keeps linking to the gallery</td>
+</tr>
+</tbody>
+</table>
 <hr />
 <h2 id="i-get-the-error-message-something-went-wrong-while-taking-a-picure-what-can-i-do">I get the error message "Something went wrong." while taking a picure, what can i do?</h2>
 <p>There's different reasons if you get the error "Something went wrong. Please try it again. Photobooth reloads automatically." while taking an image.</p>
@@ -615,6 +669,7 @@ Array
 <li>Touch-friendly viewer page: <code>view.php?image=&lt;filename&gt;</code> shows the photo/video with a large download button.</li>
 <li>Direct file download (no UI): <code>api/download.php?image=&lt;filename&gt;</code>.</li>
 <li>Set the QR target in the admin config under <code>qr[url]</code>; a good default is <code>view.php?image=</code> so guests open the viewer after scanning.</li>
+<li>To share photos from an FTP/SFTP upload, set the remote folder's web address in the FTP settings. See <a href="#how-does-the-connection-to-the-ftp-server-work">How does the connection to the FTP server work?</a> for the remote QR options.</li>
 <li>Network reminder: guests must reach the URL in the QR. Either put them on the same Wi-Fi/LAN as the Photobooth (no internet needed) or point the QR to a public endpoint that serves the image.</li>
 </ul>
 <h2 id="how-to-use-the-image-randomizer">How to use the image randomizer</h2>
