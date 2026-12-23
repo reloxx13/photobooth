@@ -142,11 +142,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#how-to-upload-pictures-to-a-remote-server-after-picture-has-been-taken">How to upload pictures to a remote server after picture has been taken?</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#goal">Goal:</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#usecase">Usecase:</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#how-to">How to:</a>
+    <li class="toctree-l3"><a class="reference internal" href="#set-up-an-scp-post-photo-command">Set up an SCP post-photo command</a>
     </li>
         </ul>
     </li>
@@ -199,6 +195,8 @@
         </ul>
     </li>
     </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="remote-storage/">FTP/SFTP uploads</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="preview/">Preview and live background</a>
                   </li>
@@ -517,81 +515,7 @@ Terminal=false
 </code></pre>
 <hr />
 <h2 id="how-does-the-connection-to-the-ftp-server-work">How does the connection to the FTP server work?</h2>
-<p>Photobooth shows the local photo as soon as it's ready and uploads the photo and thumbnail over FTP or SFTP in the background. The kiosk checks for queued work at startup and every 30 seconds while it stays open. A server on the local network works without internet access.</p>
-<p><strong>Connection</strong></p>
-<ul>
-<li>Set <code>type</code> to FTP or SFTP.</li>
-<li>Enter the server name or IP address in <code>host</code>, without a protocol or path. For example, enter <code>ftp.example.com</code>.</li>
-<li>Set the server's <code>port</code>. The usual ports are 21 for FTP and 22 for SFTP.</li>
-<li>Enter the server account's <code>username</code> and <code>password</code>.</li>
-</ul>
-<p>Use <em>Test connection</em> to check the login with the values in the form and preview the destination folder and an example QR link. Photobooth checks write access to that folder when it uploads a file.</p>
-<p><strong>Where the files are stored</strong></p>
-<ul>
-<li>Set <code>title</code> to the event name you want shown on the gallery page.</li>
-<li>Set <code>path</code> to the destination relative to the root of your FTP account, for example <code>www.example.com/photobooth/%title%</code>.</li>
-</ul>
-<p>The path accepts one placeholder, <code>%title%</code>. Use it to get a folder per event. For example, Photobooth turns <code>My Event</code> into <code>my-event</code>. It creates missing folders and puts photos in <code>&lt;path&gt;/images</code> and thumbnails in <code>&lt;path&gt;/thumbs</code>.</p>
-<p>When <strong>Keep original images in tmp folder</strong> is on, Photobooth also uploads the original captures and AI results saved before post-processing from <code>data/tmp/</code> to <code>originals/</code>, including the individual images of a collage. The gallery and photo QR links use the processed images.</p>
-<p>After a connection failure, Photobooth waits 30 seconds before trying again. The delay doubles after each failed connection up to the configured maximum. A successful remote operation resets the delay. New captures and other kiosk tabs share the same pause for that destination.</p>
-<ul>
-<li><code>retry_automatic</code> is enabled by default. Turn it off to hold queued work after a connection failure until you retry it manually.</li>
-<li><code>retry_max_delay_minutes</code> caps the automatic delay. The default is 15 minutes and the allowed range is 1 to 60 minutes.</li>
-</ul>
-<p>In <strong>Admin → Debug → Remote storage queue</strong>, you can see when the next attempt is due or whether the queue is waiting for a manual retry. <strong>Retry all</strong> resumes pending jobs and requeues failed ones, including gallery setup. To rerun a single job, click the retry icon in its row. This also works for completed jobs still in the table. The row shows <code>retry</code> as soon as you click and then updates with the queue status. File errors have up to three attempts. Connection failures leave those attempts available.</p>
-<p>If you change the host, account, or upload path, restore the old settings to run jobs for that destination. Photobooth keeps the destination after an upload drops off the debug list, so it can still delete the remote copy later. Chroma captures hidden by <code>keying.show_all</code> stay local.</p>
-<p><strong>QR code</strong></p>
-<ul>
-<li>Set <code>url</code> to the remote folder's web address, for example <code>https://example.com/photobooth/%title%</code>. A local network address works if guests can reach it from their phones. Leave <code>url</code> empty to use the standard Photobooth QR setting.</li>
-<li>Set <code>qr_link</code> to the part that goes after <code>url</code>. Photobooth replaces <code>%file%</code> with the filename.<ul>
-<li><code>/images/%file%</code> is the default and opens the image file once it has uploaded.</li>
-<li><code>/?photo=%file%</code> opens the photo in the gallery. If you already host a gallery, update its remote <code>index.php</code> to a template that supports this link before changing the format.</li>
-<li>Leave <code>qr_link</code> empty to open the gallery without selecting a photo.</li>
-</ul>
-</li>
-</ul>
-<p>When remote storage is enabled and you set <code>url</code>, the result QR shows an upload status icon for queued photos. Guests can scan before the upload finishes. With the direct image link, they may need to reload the page once the photo is available. For <code>/?photo=%file%</code> links, the bundled gallery sends <code>Cache-Control: no-store</code> while the requested photo is missing. Videos and their generated GIFs, collages, and frames use the standard QR target in <code>qr[url]</code>.</p>
-<p>With the examples above and the title <code>My Event</code>, a picture is uploaded to <code>/www.example.com/photobooth/my-event/images/&lt;file&gt;</code> and its QR code points to <code>https://example.com/photobooth/my-event/images/&lt;file&gt;</code>.</p>
-<p><strong>Online gallery</strong></p>
-<p>Photobooth can put a PHP gallery in the remote folder. New photos and collages appear there as they upload.</p>
-<ul>
-<li>Turn on <code>create_webpage</code> to set up the gallery.</li>
-<li>Set <code>template_location</code> to the PHP file to upload as the gallery's index.php. You can use your own template.</li>
-<li>To override the generated gallery settings, set <code>template_config_location</code> to a PHP file that returns an array. The default is <code>private/template/config.inc.php</code>.</li>
-</ul>
-<p>Deleting a photo or collage from the local gallery cancels its pending uploads. Turn on <code>delete</code> to have Photobooth also queue removal of any remote copies. Resetting media in the admin panel clears the whole queue and its retry state immediately and keeps any remote copies. A transfer that's already running can finish. It won't reappear in the queue.</p>
-<p><strong>Upgrading from an older version</strong></p>
-<p>Photobooth migrates the old settings when it loads the configuration. If you already set a new option, Photobooth keeps that value.</p>
-<table>
-<thead>
-<tr>
-<th>Old setting</th>
-<th>New setting</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>baseURL</code></td>
-<td><code>host</code></td>
-</tr>
-<tr>
-<td><code>baseFolder</code> + <code>folder</code> + title folder</td>
-<td><code>path</code>, e.g. <code>&lt;baseFolder&gt;/&lt;folder&gt;/%title%</code></td>
-</tr>
-<tr>
-<td><code>website</code> + <code>urlTemplate</code></td>
-<td><code>url</code>, e.g. <code>&lt;website&gt;/&lt;folder&gt;/%title%</code></td>
-</tr>
-<tr>
-<td><code>useForQr</code></td>
-<td><code>url</code> stays empty when disabled, preserving local QR codes</td>
-</tr>
-<tr>
-<td><code>qr.append_filename</code> disabled</td>
-<td><code>qr_link</code> empty, the QR code keeps linking to the gallery</td>
-</tr>
-</tbody>
-</table>
+<p>Open <strong>FTP Server</strong> in the Advanced View of the Admin Panel to connect to a server. The <a href="remote-storage/">FTP/SFTP guide</a> covers setup, remote QR links, retries, and upgrades from older settings.</p>
 <hr />
 <h2 id="i-get-the-error-message-something-went-wrong-while-taking-a-picure-what-can-i-do">I get the error message "Something went wrong." while taking a picure, what can i do?</h2>
 <p>There's different reasons if you get the error "Something went wrong. Please try it again. Photobooth reloads automatically." while taking an image.</p>
@@ -630,11 +554,8 @@ Array
 <p>Most of the time the error messages are self explained (in our case no camera was detected, the cable wasn't plugged in), if you're still having trouble you can check the troubleshooting section.</p>
 <hr />
 <h2 id="how-to-upload-pictures-to-a-remote-server-after-picture-has-been-taken">How to upload pictures to a remote server after picture has been taken?</h2>
-<h3 id="goal">Goal:</h3>
-<p>After a picture is taken with the photobox upload it automatically to a remote server.</p>
-<h3 id="usecase">Usecase:</h3>
-<p>You have a remote server (e.g. with your website on it) or another Raspberry Pi to which you’d like instantly synchronizing your taken pictures. Also you could upload the pictures to a remote server and make them available through the QR code over the internet. By this you would not require people to access a local Wifi to download the picture from your local device which is running your Photobox.</p>
-<h3 id="how-to">How to:</h3>
+<p>Use the <a href="remote-storage/">built-in FTP/SFTP uploader</a> to upload photos automatically. For a custom transfer over SSH, you can run the SCP command below as a post-photo command.</p>
+<h3 id="set-up-an-scp-post-photo-command">Set up an SCP post-photo command</h3>
 <ul>
 <li>You should have a remote server with an SSH login. Know your username and password: (e.g.: <code>[username.strato-hosting.eu]@ssh.strato.de</code>)</li>
 <li>We will be using the Post-photo script / command of the Photobox which you can find in the admin panel in the section Commands.</li>
@@ -663,13 +584,13 @@ Array
 </ol>
 <pre><code>sudo -u www-data scp /var/www/html/data/images/20230129_125148.jpg [username@remotehost]:/[path_to_where_you_want_to_store_the_pictures]
 </code></pre>
-<p>You can now use the URL with which you can access your remote server from the internet and paste it into the QR code field in the Photobox admin panel. Now using the QR code your pictures can be downloaded from your remote server.</p>
+<p>To share photos copied by the SCP command, set the standard QR URL in <code>qr[url]</code> to the web address that serves them. Leave the FTP settings' <code>url</code> empty so photo QR codes use that address.</p>
 <h2 id="how-do-i-use-qr-codes-for-downloads">How do I use QR codes for downloads?</h2>
 <ul>
 <li>Touch-friendly viewer page: <code>view.php?image=&lt;filename&gt;</code> shows the photo/video with a large download button.</li>
 <li>Direct file download (no UI): <code>api/download.php?image=&lt;filename&gt;</code>.</li>
 <li>Set the QR target in the admin config under <code>qr[url]</code>; a good default is <code>view.php?image=</code> so guests open the viewer after scanning.</li>
-<li>To share photos from an FTP/SFTP upload, set the remote folder's web address in the FTP settings. See <a href="#how-does-the-connection-to-the-ftp-server-work">How does the connection to the FTP server work?</a> for the remote QR options.</li>
+<li>When you enable FTP/SFTP and set a public <code>url</code>, photo QR codes use that address and <code>qr_link</code>. See <a href="remote-storage/#let-guests-download-their-photos">remote QR options</a> for direct downloads and gallery links.</li>
 <li>Network reminder: guests must reach the URL in the QR. Either put them on the same Wi-Fi/LAN as the Photobooth (no internet needed) or point the QR to a public endpoint that serves the image.</li>
 </ul>
 <h2 id="how-to-use-the-image-randomizer">How to use the image randomizer</h2>
@@ -845,7 +766,7 @@ pip install --upgrade rembg
           </div><footer>
     <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
         <a href="../security/" class="btn btn-neutral float-left" title="Security Policy"><span class="icon icon-circle-arrow-left"></span> Previous</a>
-        <a href="preview/" class="btn btn-neutral float-right" title="Preview and live background">Next <span class="icon icon-circle-arrow-right"></span></a>
+        <a href="remote-storage/" class="btn btn-neutral float-right" title="FTP/SFTP uploads">Next <span class="icon icon-circle-arrow-right"></span></a>
     </div>
 
   <hr/>
@@ -875,7 +796,7 @@ pip install --upgrade rembg
       <span><a href="../security/" style="color: #fcfcfc">&laquo; Previous</a></span>
     
     
-      <span><a href="preview/" style="color: #fcfcfc">Next &raquo;</a></span>
+      <span><a href="remote-storage/" style="color: #fcfcfc">Next &raquo;</a></span>
     
   </span>
 </div>
