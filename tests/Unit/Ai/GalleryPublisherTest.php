@@ -13,6 +13,7 @@ use Photobooth\Collage;
 use Photobooth\Enum\FolderEnum;
 use Photobooth\Factory\CollageConfigFactory;
 use Photobooth\Service\ConfigurationService;
+use Photobooth\Service\ImageMetadataCacheService;
 use Photobooth\Service\LoggerService;
 use Photobooth\Service\RemoteStorageQueueService;
 use Photobooth\Service\RemoteStorageService;
@@ -134,14 +135,14 @@ final class GalleryPublisherTest extends TestCase
 
     /** @param list<string> $expectedFiles */
     #[DataProvider('originalUploadCases')]
-    public function testQueuesOnlyRetainedAiOriginals(string $style, bool $keepOriginal, array $expectedFiles): void
+    public function testQueuesFinishedAiImagesAndOnlyRetainedOriginals(string $style, bool $keepOriginal, array $expectedFiles): void
     {
         $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ai_originals_' . bin2hex(random_bytes(6));
         $filesystem = new Filesystem();
         $filesystem->mkdir([$directory . '/config', $directory . '/var/run']);
         $savedRoot = PathUtility::$rootPathCache;
         $savedServices = [];
-        foreach ([ConfigurationService::class, LoggerService::class, RemoteStorageService::class, RemoteStorageQueueService::class] as $service) {
+        foreach ([ConfigurationService::class, ImageMetadataCacheService::class, LoggerService::class, RemoteStorageService::class, RemoteStorageQueueService::class] as $service) {
             $savedServices[$service] = $GLOBALS[$service] ?? null;
             unset($GLOBALS[$service]);
         }
@@ -156,10 +157,9 @@ final class GalleryPublisherTest extends TestCase
             ];
             $filesystem->dumpFile($directory . '/config/my.config.inc.php', '<?php return ' . var_export($config, true) . ';');
 
-            $remote = $this->createPartialMock(RemoteStorageService::class, ['getDestinationId', 'getStorageFolder', 'write']);
+            $remote = $this->createPartialMock(RemoteStorageService::class, ['getDestinationId', 'write']);
             $remote->method('getDestinationId')->willReturn('fixture');
-            $remote->method('getStorageFolder')->willReturn('event');
-            $remote->expects(self::exactly(2))->method('write');
+            $remote->expects(self::never())->method('write');
             $GLOBALS[RemoteStorageService::class] = $remote;
 
             $image = imagecreatetruecolor(24, 16);
@@ -171,6 +171,10 @@ final class GalleryPublisherTest extends TestCase
             self::assertSame('capture_ai_test.jpg', GalleryPublisher::publishGdImage($image, 'capture.jpg', ['slug' => 'test'], false, $style, $frames));
 
             $queue = RemoteStorageQueueService::getInstance();
+            $upload = $queue->claimNext(['capture_ai_test.jpg']);
+            self::assertNotNull($upload);
+            self::assertSame('upload', $upload['operation']);
+            self::assertSame('capture_ai_test.jpg', $upload['file']);
             foreach ($expectedFiles as $file) {
                 $entry = $queue->claimNext();
                 self::assertNotNull($entry);
@@ -187,13 +191,13 @@ final class GalleryPublisherTest extends TestCase
                 self::assertSame([], glob(FolderEnum::TEMP->absolute() . DIRECTORY_SEPARATOR . '*.jpg'));
             }
         } finally {
-            PathUtility::$rootPathCache = $savedRoot;
             foreach ($savedServices as $service => $instance) {
                 unset($GLOBALS[$service]);
                 if ($instance !== null) {
                     $GLOBALS[$service] = $instance;
                 }
             }
+            PathUtility::$rootPathCache = $savedRoot;
             $filesystem->remove($directory);
         }
     }

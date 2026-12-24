@@ -18,11 +18,10 @@ Please read the license notice [here](https://github.com/PhotoboothProject/photo
 **Features**
 
 - Add AI theme support, with optional source image uploads for style previews.
-- Queue FTP/SFTP uploads and remote deletions in the background. Captures and local previews stay available during outages. Use **Retry all** for queued and failed jobs or use the retry icon to rerun a single job, including a completed one, in the debug panel.
+- Queue FTP/SFTP uploads and remote deletions in the background. Captures and local previews stay available during outages. AI photos and collages use the same queue and QR upload status. Use **Retry all** for queued and failed jobs or use the retry icon to rerun a single job, including a completed one, in the debug panel.
 - FTP/SFTP retries back off during outages. Set the maximum delay or use manual retry after a connection failure.
 - The admin media reset clears queued FTP/SFTP jobs and retry history.
-- With original image retention enabled, FTP/SFTP also uploads the unprocessed captures to `originals/`, including individual collage shots.
-- AI results saved before post-processing also upload to `originals/` when original image retention is enabled, including the individual AI images of a collage.
+- With original image retention enabled, FTP/SFTP also uploads the unprocessed captures and unprocessed AI results to `originals/`, including individual collage shots.
 - Configure remote storage with an explicit path, public URL, and photo QR link. Existing FTP/SFTP settings migrate automatically. See the [FTP/SFTP guide](faq/remote-storage.md).
 - The debug panel lists local network interfaces and generates QR codes for their Photobooth addresses.
 - Virtual keyboard for email (layouts/colors, toggle), multi-recipient email, and configurable email fields.

@@ -13,7 +13,6 @@ use Photobooth\Service\ConfigurationService;
 use Photobooth\Service\DatabaseManagerService;
 use Photobooth\Service\LoggerService;
 use Photobooth\Service\RemoteStorageQueueService;
-use Photobooth\Service\RemoteStorageService;
 use Photobooth\Utility\FileUtility;
 use Photobooth\Utility\ImageUtility;
 use Photobooth\Utility\PathUtility;
@@ -45,7 +44,7 @@ final class GalleryPublisher
      * Publishes an in-memory GD image directly to data/tmp (if keep_original), data/images, and data/thumbs.
      *
      * @param array<string, mixed> $theme
-     * @param list<string> $rawFrames Unprocessed AI exposures used to render the collage.
+     * @param list<string> $rawFrames Unprocessed AI shots used to assemble the collage.
      * @return string|null File name inside the images folder, or null on failure.
      */
     public static function publishGdImage(GdImage $image, string $sourceFile, array $theme, bool $applyFrame, string $sourceStyle = 'photo', array $rawFrames = []): ?string
@@ -62,8 +61,9 @@ final class GalleryPublisher
         $handler->jpegQuality = (int) $config['jpeg_quality']['image'];
         $permissions = (string) ($config['picture']['permissions'] ?? '');
         $isCollage = $sourceStyle === 'collage';
+        $keepOriginal = !empty($config['picture']['keep_original']);
         $rawImage = null;
-        if (!$isCollage && !empty($config['picture']['keep_original'])) {
+        if (!$isCollage && $keepOriginal) {
             $w = imagesx($image);
             $h = imagesy($image);
             $cloned = imagecreatetruecolor($w, $h);
@@ -109,23 +109,25 @@ final class GalleryPublisher
             @chmod($target, (int) octdec($permissions));
         }
         $originals = [];
-        if ($rawImage instanceof GdImage && self::saveOriginal($handler, $rawImage, $name, $permissions)) {
+        if ($rawImage instanceof GdImage && self::saveOriginal($rawImage, $name, $handler, $permissions)) {
             $originals[] = $name;
         }
-        if ($isCollage && !empty($config['picture']['keep_original'])) {
+        if ($isCollage && $keepOriginal) {
             $base = pathinfo($sourceFile, PATHINFO_FILENAME);
-            foreach ($rawFrames as $index => $bytes) {
-                $frame = @imagecreatefromstring($bytes);
+            foreach ($rawFrames as $index => $rawFrame) {
+                $frame = @imagecreatefromstring($rawFrame);
                 $frameName = $base . '-' . $index . self::AI_FILENAME_SEPARATOR . $slug . '.jpg';
-                if ($frame instanceof GdImage && self::saveOriginal($handler, $frame, $frameName, $permissions)) {
+                if ($frame instanceof GdImage && self::saveOriginal($frame, $frameName, $handler, $permissions)) {
                     $originals[] = $frameName;
                 }
             }
         }
         $thumbResource = $handler->resizeImage($image, (int) substr((string) $config['picture']['thumb_size'], 0, -2));
+        $thumbSaved = false;
         if ($thumbResource instanceof GdImage) {
             $handler->jpegQuality = (int) $config['jpeg_quality']['thumb'];
-            if ($handler->saveJpeg($thumbResource, $thumb) && $permissions !== '') {
+            $thumbSaved = $handler->saveJpeg($thumbResource, $thumb);
+            if ($thumbSaved && $permissions !== '') {
                 @chmod($thumb, (int) octdec($permissions));
             }
         }
@@ -136,31 +138,13 @@ final class GalleryPublisher
 
         if (!empty($config['ftp']['enabled'])) {
             try {
-                $remoteStorage = RemoteStorageService::getInstance();
-                $folder = $remoteStorage->getStorageFolder();
-                $remoteStorage->write($folder . '/images/' . $name, (string) file_get_contents($target));
-                if (is_file($thumb)) {
-                    $remoteStorage->write($folder . '/thumbs/' . $name, (string) file_get_contents($thumb));
-                }
-                if (!empty($config['ftp']['create_webpage'])) {
-                    $remoteStorage->createWebpage();
-                }
+                RemoteStorageQueueService::getInstance()->enqueue($thumbSaved ? [$name] : [], $originals);
             } catch (\Throwable $e) {
-                // Keep local AI result if remote storage upload fails.
-                LoggerService::getInstance()->getLogger('main')->warning('AI remote storage upload failed.', [
+                // Keep the local AI result if remote storage queueing fails.
+                LoggerService::getInstance()->getLogger('main')->warning('AI remote storage queue failed.', [
                     'file' => $name,
                     'error' => $e->getMessage(),
                 ]);
-            }
-            if ($originals !== []) {
-                try {
-                    RemoteStorageQueueService::getInstance()->enqueue([], $originals);
-                } catch (\Throwable $e) {
-                    LoggerService::getInstance()->getLogger('main')->warning('Failed to queue AI originals for remote storage.', [
-                        'file' => $name,
-                        'error' => $e->getMessage(),
-                    ]);
-                }
             }
         }
 
@@ -278,7 +262,7 @@ final class GalleryPublisher
         return $image;
     }
 
-    private static function saveOriginal(Image $handler, GdImage $image, string $name, string $permissions): bool
+    private static function saveOriginal(GdImage $image, string $name, Image $handler, string $permissions): bool
     {
         $tmpTarget = FolderEnum::TEMP->absolute() . DIRECTORY_SEPARATOR . $name;
         if (!$handler->saveJpeg($image, $tmpTarget)) {

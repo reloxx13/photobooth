@@ -10,7 +10,9 @@ Photobooth shows the local result as soon as it is ready and uploads the photo a
 4. Set `path` relative to the root of the server account. The default is `photobooth/%title%`. For a separate folder per event, keep `%title%` in the path and fill in `title`. The event name appears in the gallery, and Photobooth uses its slug in the path. For example, `My Event` becomes `my-event`.
 5. Click **Test connection**, then save the settings. The test uses the values currently in the form and shows the destination folder and an example QR link. Write access is checked during an upload. Take a test photo to confirm that the server receives both the photo and thumbnail.
 
-Photobooth creates missing folders and writes photos to `<path>/images` and thumbnails to `<path>/thumbs`. If **Keep original images in tmp folder** is enabled, it also uploads the original files from `data/tmp/` to `<path>/originals`, including each shot in a collage. Photobooth also uploads AI results saved before post-processing to that folder. The gallery and photo QR codes use the processed images. Video outputs and chroma captures hidden by `keying.show_all` stay on Photobooth.
+Photobooth creates missing folders and writes photos to `<path>/images` and thumbnails to `<path>/thumbs`. If **Keep original images in tmp folder** is enabled, it also uploads the original files from `data/tmp/` to `<path>/originals`, including each shot in a collage. The gallery and photo QR codes use the processed images. Video outputs and chroma captures hidden by `keying.show_all` stay on Photobooth.
+
+AI results use the same queue and QR upload status. This includes the finished AI photo or collage and its thumbnail, plus the unprocessed AI photo or individual AI collage shots if original retention is enabled.
 
 ## Let guests download their photos
 
