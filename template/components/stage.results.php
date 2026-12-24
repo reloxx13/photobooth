@@ -91,9 +91,16 @@ if ($config['filters']['enabled']) {
     echo ComponentUtility::renderButton('selectFilter', $config['icons']['filter'], 'imageFilter');
 }
 if ($aiUiVisible) {
-    $aiIcon = (string) ($config['icons']['ai'] ?? 'fa fa-masks-theater');
-    echo '<button type="button" class="button rotaryfocus ai-theme-open-btn" data-ai-open-picker aria-expanded="false"><span class="button--icon"><i class="' . $esc($aiIcon) . '"></i></span><span class="button--label">' . $esc($languageService->translate('ai:open_picker')) . '</span></button>';
-    echo '<button type="button" class="button rotaryfocus ai-theme-keep-btn is-hidden" data-ai-keep-original><span class="button--icon"><i class="' . $esc($config['icons']['close']) . '"></i></span><span class="button--label">' . $esc($languageService->translate('ai:keep_original')) . '</span></button>';
+    echo ComponentUtility::renderButton('ai:open_picker', $config['icons']['ai'], 'ai-theme-open-btn', true, [
+        'class' => 'is-hidden',
+        'data-ai-open-picker' => 'true',
+        'aria-controls' => 'aiThemeModal',
+        'aria-expanded' => 'false',
+    ]);
+    echo ComponentUtility::renderButton('ai:keep_original', $config['icons']['close'], 'ai-theme-keep-btn', true, [
+        'class' => 'is-hidden',
+        'data-ai-keep-original' => 'true',
+    ]);
 }
 if ($config['picture']['allow_delete']) {
     echo ComponentUtility::renderButton('delete', $config['icons']['delete'], 'deletebtn');

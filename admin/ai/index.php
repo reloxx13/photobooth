@@ -7,6 +7,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/admin_boot.php';
 
 use Photobooth\Ai\AiJob;
+use Photobooth\Ai\AiResult;
 use Photobooth\Ai\AiRuntime;
 use Photobooth\Ai\AiSchema;
 use Photobooth\Ai\AutoThemeService;
@@ -21,6 +22,7 @@ use Photobooth\Utility\ImageUtility;
 use Photobooth\Utility\PathUtility;
 
 const AI_IMPORT_MAX_BYTES = 2 * 1024 * 1024;
+const AI_PREVIEW_MAX_PIXELS = 24_000_000;
 const AI_ALLOWED_PREVIEW_MIMES = [
     'image/jpeg' => 'jpg',
     'image/png' => 'png',
@@ -52,8 +54,22 @@ function aiAdminFormatErrors(array $errors): string
     return implode(', ', $parts);
 }
 
+/** @param array<string, mixed> $upload */
+function aiAdminPreviewUploadPath(array $upload): ?string
+{
+    $path = $upload['tmp_name'] ?? null;
+    $size = $upload['size'] ?? 0;
+    if (($upload['error'] ?? null) !== UPLOAD_ERR_OK || !is_string($path) || !is_uploaded_file($path)
+        || !is_int($size) || $size < 1 || $size > ImageNormalizer::MAX_BYTES) {
+        return null;
+    }
+    $info = @getimagesize($path);
+
+    return $info !== false && isset(AI_ALLOWED_PREVIEW_MIMES[$info['mime']])
+        && $info[0] > 0 && $info[1] > 0 && $info[0] * $info[1] <= AI_PREVIEW_MAX_PIXELS ? $path : null;
+}
+
 $languageService = LanguageService::getInstance();
-$t = static fn (string $key): string => $languageService->translate($key);
 
 $configStore = AiRuntime::configStore();
 AiRuntime::autoThemeService()->ensureExists();
@@ -86,7 +102,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $themeId = trim((string) ($_POST['id'] ?? ''));
         $postedSlug = trim((string) ($_POST['slug'] ?? ''));
         if ($themeId === AiSchema::AUTO_THEME_ID || $postedSlug === AiSchema::AUTO_THEME_ID) {
-            $feedback = ['ok' => false, 'message' => $t('ai:auto_theme_cannot_edit')];
+            $feedback = ['ok' => false, 'message' => $languageService->translate('ai:auto_theme_cannot_edit')];
             $redirectAfterPost = false;
         } else {
             if ($themeId !== '') {
@@ -113,12 +129,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if ($errors !== []) {
                 $feedback = [
                     'ok' => false,
-                    'message' => $t('ai:error_validation') . ' ' . aiAdminFormatErrors($errors),
+                    'message' => $languageService->translate('ai:error_validation') . ' ' . aiAdminFormatErrors($errors),
                 ];
                 $editTheme = $themeInput;
                 $redirectAfterPost = false;
             } elseif ($action === 'save_theme') {
-                $feedback = ['ok' => true, 'message' => $t('ai:theme_saved')];
+                $feedback = ['ok' => true, 'message' => $languageService->translate('ai:theme_saved')];
             } else {
                 // save_and_preview: find saved theme (by slug if newly created) and generate preview
                 $targetTheme = null;
@@ -137,7 +153,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if ($action === 'delete_theme') {
         $themeId = (string) ($_POST['theme_id'] ?? '');
         if ($themeId === AiSchema::AUTO_THEME_ID) {
-            $feedback = ['ok' => false, 'message' => $t('ai:auto_theme_cannot_delete')];
+            $feedback = ['ok' => false, 'message' => $languageService->translate('ai:auto_theme_cannot_delete')];
         } elseif ($themeId !== '') {
             $previewToRemove = '';
             foreach ($configStore->themes() as $existingTheme) {
@@ -162,12 +178,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     }
                 }
             }
-            $feedback = ['ok' => true, 'message' => $t('ai:theme_deleted')];
+            $feedback = ['ok' => true, 'message' => $languageService->translate('ai:theme_deleted')];
         }
     } elseif ($action === 'generate_preview') {
         $themeId = (string) ($_POST['theme_id'] ?? '');
         if ($themeId === AiSchema::AUTO_THEME_ID) {
-            $feedback = ['ok' => false, 'message' => $t('ai:auto_theme_use_regenerate')];
+            $feedback = ['ok' => false, 'message' => $languageService->translate('ai:auto_theme_use_regenerate')];
             $action = '';
         }
         $targetTheme = null;
@@ -180,42 +196,50 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
             $profiles = AiRuntime::profiles();
             $profile = $profiles[0] ?? null;
-            try {
-                $demoImages = ImageUtility::getDemoImages(1, true, false);
-                $sourcePath = $demoImages[0] ?? '';
-            } catch (\Throwable) {
-                $sourcePath = '';
+            $upload = $_FILES['preview_source'] ?? [];
+            $hasUpload = ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+            $sourcePath = $hasUpload ? aiAdminPreviewUploadPath($upload) : null;
+            if (!$hasUpload) {
+                try {
+                    $sourcePath = ImageUtility::getDemoImages(1, true, false)[0] ?? null;
+                } catch (\Throwable) {
+                    $sourcePath = null;
+                }
             }
 
             if ($targetTheme === null) {
-                $feedback = ['ok' => false, 'message' => $t('ai:error_theme_not_found')];
+                $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_theme_not_found')];
             } elseif ($profile === null || !is_string($profile['driver'] ?? null) || !AiRuntime::registry()->has($profile['driver'])) {
-                $feedback = ['ok' => false, 'message' => $t('ai:error_preview_generate') . ' (no provider)'];
+                $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_preview_generate') . ' (no provider)'];
                 $editTheme = $targetTheme;
-            } elseif ($sourcePath === '' || !is_file($sourcePath)) {
-                $feedback = ['ok' => false, 'message' => $t('ai:error_preview_generate') . ' (no demo image)'];
+            } elseif ($sourcePath === null || !is_file($sourcePath)) {
+                $feedback = ['ok' => false, 'message' => $hasUpload
+                    ? $languageService->translate('ai:error_preview_upload')
+                    : $languageService->translate('ai:error_preview_generate') . ' (no demo image)'];
                 $editTheme = $targetTheme;
             } else {
-                $driver = $profile['driver'];
-                $adapter = AiRuntime::registry()->get($driver);
                 $profileForCall = $profile;
                 if (!empty($targetTheme['modelOverride'])) {
                     $profileForCall['model'] = (string) $targetTheme['modelOverride'];
                 }
                 $normalizedPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'preview_in_' . bin2hex(random_bytes(6)) . '.jpg';
-                $inputPath = ImageNormalizer::normalize($sourcePath, $normalizedPath) ?? $sourcePath;
-                $job = new AiJob(
-                    jobId: 'preview_' . bin2hex(random_bytes(6)),
-                    clientRequestId: 'preview_' . $themeId,
-                    sourceImagePath: $inputPath,
-                    themeId: $themeId,
-                    prompt: PromptExpander::expand((string) ($targetTheme['prompt'] ?? '')),
-                    negativePrompt: PromptExpander::expand((string) ($targetTheme['negativePrompt'] ?? '')),
-                    timeoutSeconds: max(1, (int) ($profile['timeoutSeconds'] ?? 40)),
-                    providerOptions: ['aiOutputDir' => ''],
-                );
                 try {
-                    $result = $adapter->transform($job, $profileForCall);
+                    $inputPath = ImageNormalizer::normalize($sourcePath, $normalizedPath);
+                    if ($hasUpload && $inputPath === null) {
+                        $result = new AiResult(ok: false, status: 'failed', errorCode: 'INVALID_PREVIEW_SOURCE');
+                    } else {
+                        $job = new AiJob(
+                            jobId: 'preview_' . bin2hex(random_bytes(6)),
+                            clientRequestId: 'preview_' . $themeId,
+                            sourceImagePath: $inputPath ?? $sourcePath,
+                            themeId: $themeId,
+                            prompt: PromptExpander::expand((string) ($targetTheme['prompt'] ?? '')),
+                            negativePrompt: PromptExpander::expand((string) ($targetTheme['negativePrompt'] ?? '')),
+                            timeoutSeconds: max(1, (int) ($profile['timeoutSeconds'] ?? 40)),
+                            providerOptions: ['aiOutputDir' => ''],
+                        );
+                        $result = AiRuntime::transformPreview($job, $profileForCall);
+                    }
                 } finally {
                     if (is_file($normalizedPath)) {
                         @unlink($normalizedPath);
@@ -225,7 +249,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 if (!$result->ok || $bytes === null || $bytes === '') {
                     $feedback = [
                         'ok' => false,
-                        'message' => $t('ai:error_preview_generate') . ' (' . ($result->errorCode ?? 'ERROR') . ($result->errorMessage ? ': ' . $result->errorMessage : '') . ')',
+                        'message' => $result->errorCode === 'INVALID_PREVIEW_SOURCE'
+                            ? $languageService->translate('ai:error_preview_upload')
+                            : $languageService->translate('ai:error_preview_generate') . ' (' . ($result->errorCode ?? 'ERROR') . ($result->errorMessage ? ': ' . $result->errorMessage : '') . ')',
                     ];
                     $editTheme = $targetTheme;
                 } else {
@@ -233,17 +259,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     $finfo = new finfo(FILEINFO_MIME_TYPE);
                     $mime = $finfo->buffer($bytes);
                     if (!is_string($mime) || !isset(AI_ALLOWED_PREVIEW_MIMES[$mime])) {
-                        $feedback = ['ok' => false, 'message' => $t('ai:error_preview_invalid')];
+                        $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_preview_invalid')];
                         $editTheme = $targetTheme;
                     } elseif (!is_dir($previewDir) && !mkdir($previewDir, 0775, true) && !is_dir($previewDir)) {
-                        $feedback = ['ok' => false, 'message' => $t('ai:error_preview_generate')];
+                        $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_preview_generate')];
                         $editTheme = $targetTheme;
                     } else {
                         $ext = AI_ALLOWED_PREVIEW_MIMES[$mime];
                         $newFilename = bin2hex(random_bytes(8)) . '.' . $ext;
                         $destPath = $previewDir . '/' . $newFilename;
                         if (file_put_contents($destPath, $bytes) === false) {
-                            $feedback = ['ok' => false, 'message' => $t('ai:error_preview_generate')];
+                            $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_preview_generate')];
                             $editTheme = $targetTheme;
                         } else {
                             $oldPreview = basename((string) ($targetTheme['previewImage'] ?? ''));
@@ -251,7 +277,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                             $saveErrors = $configStore->saveTheme($targetTheme);
                             if ($saveErrors !== []) {
                                 @unlink($destPath);
-                                $feedback = ['ok' => false, 'message' => $t('ai:error_validation') . ' ' . aiAdminFormatErrors($saveErrors)];
+                                $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_validation') . ' ' . aiAdminFormatErrors($saveErrors)];
                             } else {
                                 if ($oldPreview !== '' && $oldPreview !== $newFilename) {
                                     $stillUsed = false;
@@ -265,8 +291,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                                         @unlink($previewDir . '/' . $oldPreview);
                                     }
                                 }
-                                AiRuntime::incrementUsage();
-                                $msg = $t('ai:preview_generated');
+                                $msg = $languageService->translate('ai:preview_generated');
                                 if ($result->text !== null && trim($result->text) !== '') {
                                     $msg .= ' ' . trim($result->text);
                                 }
@@ -281,11 +306,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'duplicate_theme') {
         $themeId = (string) ($_POST['theme_id'] ?? '');
         if ($themeId === AiSchema::AUTO_THEME_ID) {
-            $feedback = ['ok' => false, 'message' => $t('ai:auto_theme_cannot_duplicate')];
+            $feedback = ['ok' => false, 'message' => $languageService->translate('ai:auto_theme_cannot_duplicate')];
         } elseif ($themeId !== '' && $configStore->duplicateTheme($themeId) !== null) {
-            $feedback = ['ok' => true, 'message' => $t('ai:theme_duplicated')];
+            $feedback = ['ok' => true, 'message' => $languageService->translate('ai:theme_duplicated')];
         } else {
-            $feedback = ['ok' => false, 'message' => $t('ai:error_theme_not_found')];
+            $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_theme_not_found')];
         }
     } elseif ($action === 'move_theme') {
         $themeId = (string) ($_POST['theme_id'] ?? '');
@@ -299,28 +324,28 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $previousIds = $ids;
                 [$ids[$idx], $ids[$target]] = [$ids[$target], $ids[$idx]];
                 $saved = $configStore->reorderThemes($ids, $previousIds);
-                $feedback = ['ok' => $saved, 'message' => $t($saved ? 'ai:reorder_saved' : 'ai:error_reorder_conflict')];
+                $feedback = ['ok' => $saved, 'message' => $languageService->translate($saved ? 'ai:reorder_saved' : 'ai:error_reorder_conflict')];
             }
         }
     } elseif ($action === 'import_themes') {
         $file = $_FILES['themes_import'] ?? null;
         if (!is_array($file) || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-            $feedback = ['ok' => false, 'message' => $t('ai:error_import_upload')];
+            $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_import_upload')];
         } else {
             $tmpName = (string) ($file['tmp_name'] ?? '');
             $size = (int) ($file['size'] ?? 0);
             if ($tmpName === '' || !is_uploaded_file($tmpName) || $size <= 0 || $size > AI_IMPORT_MAX_BYTES) {
-                $feedback = ['ok' => false, 'message' => $t('ai:error_import_upload')];
+                $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_import_upload')];
             } else {
                 $rawJson = (string) file_get_contents($tmpName);
                 try {
                     $decoded = json_decode($rawJson, true, 512, JSON_THROW_ON_ERROR);
                     if (!is_array($decoded)) {
-                        $feedback = ['ok' => false, 'message' => $t('ai:error_import_invalid_json')];
+                        $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_import_invalid_json')];
                     } else {
                         $importErrors = $configStore->importThemes($decoded);
                         if ($importErrors === []) {
-                            $feedback = ['ok' => true, 'message' => $t('ai:themes_imported')];
+                            $feedback = ['ok' => true, 'message' => $languageService->translate('ai:themes_imported')];
                         } else {
                             $summary = [];
                             foreach ($importErrors as $slugKey => $fieldErrors) {
@@ -328,12 +353,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                             }
                             $feedback = [
                                 'ok' => false,
-                                'message' => $t('ai:error_import_validation') . ' ' . implode('; ', $summary),
+                                'message' => $languageService->translate('ai:error_import_validation') . ' ' . implode('; ', $summary),
                             ];
                         }
                     }
                 } catch (JsonException) {
-                    $feedback = ['ok' => false, 'message' => $t('ai:error_import_invalid_json')];
+                    $feedback = ['ok' => false, 'message' => $languageService->translate('ai:error_import_invalid_json')];
                 }
             }
         }
@@ -373,7 +398,7 @@ $modalPreviewFile = basename((string) ($themeForm['previewImage'] ?? ''));
 $modalHasPreview = $modalPreviewFile !== '' && is_file($previewRootDir . '/' . $modalPreviewFile);
 $modalPreviewUrl = $modalHasPreview ? PathUtility::getPublicPath('private/ai/previews/' . $modalPreviewFile) : '';
 
-$pageTitle = $t('ai:admin_title') . ' - ' . ApplicationService::getInstance()->getTitle();
+$pageTitle = $languageService->translate('ai:admin_title') . ' - ' . ApplicationService::getInstance()->getTitle();
 include PathUtility::getAbsolutePath('admin/components/head.admin.php');
 include PathUtility::getAbsolutePath('admin/helper/index.php');
 $assetService = AssetService::getInstance();
@@ -389,37 +414,37 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                 class="flex flex-1 flex-col bg-content-1 rounded-xl ml-5 mr-5 mb-5 overflow-hidden"
                 data-admin-api="<?= aiAdminEscape($adminApiUrl) ?>"
                 data-csrf="<?= aiAdminEscape($csrfToken) ?>"
-                data-msg-reorder-saved="<?= aiAdminEscape($t('ai:reorder_saved')) ?>"
-                data-msg-reorder-error="<?= aiAdminEscape($t('ai:error_reorder_failed')) ?>"
-                data-msg-reorder-conflict="<?= aiAdminEscape($t('ai:error_reorder_conflict')) ?>"
-                data-msg-generating="<?= aiAdminEscape($t('ai:status_running')) ?>"
-                data-msg-prompt-draft-changed="<?= aiAdminEscape($t('ai:prompt_draft_changed')) ?>"
-                data-msg-prompt-error="<?= aiAdminEscape($t('ai:prompt_error')) ?>"
-                data-msg-prompt-kept="<?= aiAdminEscape($t('ai:prompt_kept')) ?>"
-                data-msg-prompt-name-required="<?= aiAdminEscape($t('ai:prompt_name_required')) ?>"
-                data-msg-prompt-ready="<?= aiAdminEscape($t('ai:prompt_ready')) ?>"
-                data-msg-prompt-working="<?= aiAdminEscape($t('ai:prompt_working')) ?>"
-                data-heading-new="<?= aiAdminEscape($t('ai:theme_new_heading')) ?>"
-                data-heading-edit="<?= aiAdminEscape($t('ai:theme_edit_heading')) ?>"
+                data-msg-reorder-saved="<?= aiAdminEscape($languageService->translate('ai:reorder_saved')) ?>"
+                data-msg-reorder-error="<?= aiAdminEscape($languageService->translate('ai:error_reorder_failed')) ?>"
+                data-msg-reorder-conflict="<?= aiAdminEscape($languageService->translate('ai:error_reorder_conflict')) ?>"
+                data-msg-generating="<?= aiAdminEscape($languageService->translate('ai:status_running')) ?>"
+                data-msg-prompt-draft-changed="<?= aiAdminEscape($languageService->translate('ai:prompt_draft_changed')) ?>"
+                data-msg-prompt-error="<?= aiAdminEscape($languageService->translate('ai:prompt_error')) ?>"
+                data-msg-prompt-kept="<?= aiAdminEscape($languageService->translate('ai:prompt_kept')) ?>"
+                data-msg-prompt-name-required="<?= aiAdminEscape($languageService->translate('ai:prompt_name_required')) ?>"
+                data-msg-prompt-ready="<?= aiAdminEscape($languageService->translate('ai:prompt_ready')) ?>"
+                data-msg-prompt-working="<?= aiAdminEscape($languageService->translate('ai:prompt_working')) ?>"
+                data-heading-new="<?= aiAdminEscape($languageService->translate('ai:theme_new_heading')) ?>"
+                data-heading-edit="<?= aiAdminEscape($languageService->translate('ai:theme_edit_heading')) ?>"
             >
                 <!-- Header -->
                 <div class="px-4 lg:px-8 py-5 border-b border-gray-300 flex flex-wrap items-center justify-between gap-4">
                     <div>
-                        <h1 class="text-2xl font-bold text-brand-1"><?= aiAdminEscape($t('ai:admin_title')) ?></h1>
-                        <p class="text-sm text-gray-600 mt-1"><?= aiAdminEscape($t('ai:admin_subtitle')) ?></p>
+                        <h1 class="text-2xl font-bold text-brand-1"><?= aiAdminEscape($languageService->translate('ai:admin_title')) ?></h1>
+                        <p class="text-sm text-gray-600 mt-1"><?= aiAdminEscape($languageService->translate('ai:admin_subtitle')) ?></p>
                     </div>
                     <div class="flex flex-wrap items-center gap-3">
                         <a
                             href="<?= aiAdminEscape($exportUrl) ?>"
                             class="<?= aiAdminEscape($secondaryBtnClasses) ?> text-sm"
                         >
-                            <i class="fa fa-download mr-2"></i><?= aiAdminEscape($t('ai:export_themes')) ?>
+                            <i class="fa fa-download mr-2"></i><?= aiAdminEscape($languageService->translate('ai:export_themes')) ?>
                         </a>
                         <a
                             href="<?= aiAdminEscape($adminHomeUrl) ?>"
                             class="h-12 px-5 rounded-full bg-brand-1 text-white flex items-center justify-center font-bold hover:opacity-90 transition text-sm"
                         >
-                            <i class="fa fa-arrow-left mr-2"></i><?= aiAdminEscape($t('ai:back_to_admin')) ?>
+                            <i class="fa fa-arrow-left mr-2"></i><?= aiAdminEscape($languageService->translate('ai:back_to_admin')) ?>
                         </a>
                     </div>
                 </div>
@@ -440,20 +465,20 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                     <!-- Themes List -->
                     <section class="bg-white shadow-xl rounded-xl p-5 space-y-4">
                         <div class="flex flex-wrap items-center justify-between gap-3">
-                            <h2 class="text-xl font-semibold text-brand-1"><?= aiAdminEscape($t('ai:themes_heading')) ?></h2>
+                            <h2 class="text-xl font-semibold text-brand-1"><?= aiAdminEscape($languageService->translate('ai:themes_heading')) ?></h2>
                             <div class="flex flex-wrap items-center gap-3">
                                 <button
                                     type="button"
                                     id="ai-theme-new-btn"
                                     class="h-10 px-5 rounded-full bg-brand-1 text-white text-xs font-bold hover:opacity-90 transition cursor-pointer"
                                 >
-                                    <i class="fa fa-plus mr-2"></i><?= aiAdminEscape($t('ai:theme_new_heading')) ?>
+                                    <i class="fa fa-plus mr-2"></i><?= aiAdminEscape($languageService->translate('ai:theme_new_heading')) ?>
                                 </button>
-                                <form method="post" action="<?= aiAdminEscape($selfUrl) ?>" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2" data-confirm="<?= aiAdminEscape($t('ai:import_themes')) ?>?">
+                                <form method="post" action="<?= aiAdminEscape($selfUrl) ?>" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2" data-confirm="<?= aiAdminEscape($languageService->translate('ai:import_themes')) ?>?">
                                     <input type="hidden" name="csrf" value="<?= aiAdminEscape($csrfToken) ?>">
                                     <input type="hidden" name="action" value="import_themes">
                                     <label class="text-xs font-medium text-gray-700 cursor-pointer">
-                                        <span class="sr-only"><?= aiAdminEscape($t('ai:import_themes')) ?></span>
+                                        <span class="sr-only"><?= aiAdminEscape($languageService->translate('ai:import_themes')) ?></span>
                                         <input
                                             type="file"
                                             name="themes_import"
@@ -463,26 +488,26 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                         >
                                     </label>
                                     <button type="submit" class="px-4 py-1.5 rounded-full border border-brand-1 text-brand-1 text-xs font-bold hover:bg-brand-1 hover:text-white transition cursor-pointer">
-                                        <?= aiAdminEscape($t('ai:import_themes')) ?>
+                                        <?= aiAdminEscape($languageService->translate('ai:import_themes')) ?>
                                     </button>
                                 </form>
                             </div>
                         </div>
 
                         <?php if ($themes === []): ?>
-                            <p class="text-sm text-gray-600"><?= aiAdminEscape($t('ai:themes_empty')) ?></p>
+                            <p class="text-sm text-gray-600"><?= aiAdminEscape($languageService->translate('ai:themes_empty')) ?></p>
                         <?php else: ?>
-                            <p id="ai-reorder-status" role="status" class="min-h-4 text-xs text-gray-600"><?= aiAdminEscape($t('ai:themes_drag_hint')) ?></p>
+                            <p id="ai-reorder-status" role="status" class="min-h-4 text-xs text-gray-600"><?= aiAdminEscape($languageService->translate('ai:themes_drag_hint')) ?></p>
                             <div class="overflow-x-auto">
                                 <table class="w-full text-sm text-left border-collapse">
                                     <thead>
                                         <tr class="border-b border-gray-300 text-gray-600 text-xs">
-                                            <th class="py-2 pr-3 w-24"><?= aiAdminEscape($t('ai:col_order')) ?></th>
-                                            <th class="py-2 pr-3 w-16"><?= aiAdminEscape($t('ai:col_preview')) ?></th>
-                                            <th class="py-2 pr-3"><?= aiAdminEscape($t('ai:col_name')) ?></th>
-                                            <th class="py-2 pr-3"><?= aiAdminEscape($t('ai:col_slug')) ?></th>
-                                            <th class="py-2 pr-3 text-right" scope="col" title="<?= aiAdminEscape($t('ai:col_results_hint')) ?>"><?= aiAdminEscape($t('ai:col_results')) ?></th>
-                                            <th class="py-2 pr-3 text-right"><?= aiAdminEscape($t('ai:col_actions')) ?></th>
+                                            <th class="py-2 pr-3 w-24"><?= aiAdminEscape($languageService->translate('ai:col_order')) ?></th>
+                                            <th class="py-2 pr-3 w-16"><?= aiAdminEscape($languageService->translate('ai:col_preview')) ?></th>
+                                            <th class="py-2 pr-3"><?= aiAdminEscape($languageService->translate('ai:col_name')) ?></th>
+                                            <th class="py-2 pr-3"><?= aiAdminEscape($languageService->translate('ai:col_slug')) ?></th>
+                                            <th class="py-2 pr-3 text-right" scope="col" title="<?= aiAdminEscape($languageService->translate('ai:col_results_hint')) ?>"><?= aiAdminEscape($languageService->translate('ai:col_results')) ?></th>
+                                            <th class="py-2 pr-3 text-right"><?= aiAdminEscape($languageService->translate('ai:col_actions')) ?></th>
                                         </tr>
                                     </thead>
                                     <tbody id="ai-themes-tbody">
@@ -510,8 +535,8 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                         <input type="hidden" name="direction" value="up">
                                                         <button
                                                             type="submit"
-                                                            aria-label="<?= aiAdminEscape($t('ai:move_up')) ?>"
-                                                            title="<?= aiAdminEscape($t('ai:move_up')) ?>"
+                                                            aria-label="<?= aiAdminEscape($languageService->translate('ai:move_up')) ?>"
+                                                            title="<?= aiAdminEscape($languageService->translate('ai:move_up')) ?>"
                                                             class="w-7 h-7 rounded border border-gray-300 text-gray-700 hover:bg-gray-200 disabled:opacity-40 cursor-pointer"
                                                             <?= $idx === 0 ? 'disabled' : '' ?>
                                                         ><i class="fa fa-arrow-up text-xs" aria-hidden="true"></i></button>
@@ -523,8 +548,8 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                         <input type="hidden" name="direction" value="down">
                                                         <button
                                                             type="submit"
-                                                            aria-label="<?= aiAdminEscape($t('ai:move_down')) ?>"
-                                                            title="<?= aiAdminEscape($t('ai:move_down')) ?>"
+                                                            aria-label="<?= aiAdminEscape($languageService->translate('ai:move_down')) ?>"
+                                                            title="<?= aiAdminEscape($languageService->translate('ai:move_down')) ?>"
                                                             class="w-7 h-7 rounded border border-gray-300 text-gray-700 hover:bg-gray-200 disabled:opacity-40 cursor-pointer"
                                                             <?= $idx === count($themes) - 1 ? 'disabled' : '' ?>
                                                         ><i class="fa fa-arrow-down text-xs" aria-hidden="true"></i></button>
@@ -534,8 +559,8 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                     <button
                                                         type="button"
                                                         class="ai-theme-edit-btn cursor-pointer rounded focus:outline-none focus:ring-2 focus:ring-brand-1"
-                                                        title="<?= aiAdminEscape($isSystem ? 'Ansehen' : $t('ai:action_edit')) ?>"
-                                                        aria-label="<?= aiAdminEscape($isSystem ? 'Ansehen' : $t('ai:action_edit')) ?>"
+                                                        title="<?= aiAdminEscape($isSystem ? 'Ansehen' : $languageService->translate('ai:action_edit')) ?>"
+                                                        aria-label="<?= aiAdminEscape($isSystem ? 'Ansehen' : $languageService->translate('ai:action_edit')) ?>"
                                                         data-id="<?= aiAdminEscape($tid) ?>"
                                                         data-name="<?= aiAdminEscape($tName) ?>"
                                                         data-slug="<?= aiAdminEscape($tSlug) ?>"
@@ -564,13 +589,13 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                     </div>
                                                     <?php if ($isSystem): ?>
                                                         <?php if ($autoStatus === 'generating'): ?>
-                                                            <div class="text-xs text-amber-700 mt-0.5"><i class="fa fa-spinner fa-spin mr-1"></i><?= aiAdminEscape($t('ai:auto_theme_generating')) ?></div>
+                                                            <div class="text-xs text-amber-700 mt-0.5"><i class="fa fa-spinner fa-spin mr-1"></i><?= aiAdminEscape($languageService->translate('ai:auto_theme_generating')) ?></div>
                                                         <?php elseif ($autoStatus === 'error' && $autoError !== ''): ?>
                                                             <div class="text-xs text-red-700 mt-0.5"><?= aiAdminEscape($autoError) ?></div>
                                                         <?php elseif ($autoHash === ''): ?>
-                                                            <div class="text-xs text-gray-600 mt-0.5"><?= aiAdminEscape($t('ai:auto_theme_not_generated')) ?></div>
+                                                            <div class="text-xs text-gray-600 mt-0.5"><?= aiAdminEscape($languageService->translate('ai:auto_theme_not_generated')) ?></div>
                                                         <?php elseif ($isAutoActive && $autoHash !== $currentAutoHash): ?>
-                                                            <div class="text-xs text-amber-700 mt-0.5"><?= aiAdminEscape($t('ai:auto_theme_outdated')) ?></div>
+                                                            <div class="text-xs text-amber-700 mt-0.5"><?= aiAdminEscape($languageService->translate('ai:auto_theme_outdated')) ?></div>
                                                         <?php endif; ?>
                                                     <?php endif; ?>
                                                 </td>
@@ -579,8 +604,8 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                 <td class="py-3 pr-3 text-right whitespace-nowrap space-x-1">
                                                     <button
                                                         type="button"
-                                                        aria-label="<?= aiAdminEscape($isSystem ? 'Ansehen' : $t('ai:action_edit')) ?>"
-                                                        title="<?= aiAdminEscape($isSystem ? 'Ansehen' : $t('ai:action_edit')) ?>"
+                                                        aria-label="<?= aiAdminEscape($isSystem ? 'Ansehen' : $languageService->translate('ai:action_edit')) ?>"
+                                                        title="<?= aiAdminEscape($isSystem ? 'Ansehen' : $languageService->translate('ai:action_edit')) ?>"
                                                         class="ai-theme-edit-btn inline-flex items-center justify-center w-8 h-8 rounded border border-brand-1 text-brand-1 hover:bg-brand-1 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-1 transition cursor-pointer"
                                                         data-id="<?= aiAdminEscape($tid) ?>"
                                                         data-name="<?= aiAdminEscape($tName) ?>"
@@ -594,8 +619,8 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                         <button
                                                             type="button"
                                                             data-regenerate-auto-theme
-                                                            aria-label="<?= aiAdminEscape($t('ai:action_regenerate')) ?>"
-                                                            title="<?= aiAdminEscape($t('ai:action_regenerate')) ?>"
+                                                            aria-label="<?= aiAdminEscape($languageService->translate('ai:action_regenerate')) ?>"
+                                                            title="<?= aiAdminEscape($languageService->translate('ai:action_regenerate')) ?>"
                                                             class="inline-flex items-center justify-center w-8 h-8 rounded border border-green-600 text-green-700 hover:bg-green-600 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-600 transition cursor-pointer"
                                                         ><i class="fa fa-sync" aria-hidden="true"></i></button>
                                                     <?php else: ?>
@@ -605,19 +630,19 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                                                             <input type="hidden" name="theme_id" value="<?= aiAdminEscape($tid) ?>">
                                                             <button
                                                                 type="submit"
-                                                                aria-label="<?= aiAdminEscape($t('ai:action_duplicate')) ?>"
-                                                                title="<?= aiAdminEscape($t('ai:action_duplicate')) ?>"
+                                                                aria-label="<?= aiAdminEscape($languageService->translate('ai:action_duplicate')) ?>"
+                                                                title="<?= aiAdminEscape($languageService->translate('ai:action_duplicate')) ?>"
                                                                 class="inline-flex items-center justify-center w-8 h-8 rounded border border-gray-400 text-gray-700 hover:bg-gray-200 transition cursor-pointer"
                                                             ><i class="fa fa-copy" aria-hidden="true"></i></button>
                                                         </form>
-                                                        <form method="post" action="<?= aiAdminEscape($selfUrl) ?>" class="inline" data-confirm="<?= aiAdminEscape($t('ai:confirm_delete_theme')) ?>">
+                                                        <form method="post" action="<?= aiAdminEscape($selfUrl) ?>" class="inline" data-confirm="<?= aiAdminEscape($languageService->translate('ai:confirm_delete_theme')) ?>">
                                                             <input type="hidden" name="csrf" value="<?= aiAdminEscape($csrfToken) ?>">
                                                             <input type="hidden" name="action" value="delete_theme">
                                                             <input type="hidden" name="theme_id" value="<?= aiAdminEscape($tid) ?>">
                                                             <button
                                                                 type="submit"
-                                                                aria-label="<?= aiAdminEscape($t('ai:action_delete')) ?>"
-                                                                title="<?= aiAdminEscape($t('ai:action_delete')) ?>"
+                                                                aria-label="<?= aiAdminEscape($languageService->translate('ai:action_delete')) ?>"
+                                                                title="<?= aiAdminEscape($languageService->translate('ai:action_delete')) ?>"
                                                                 class="inline-flex items-center justify-center w-8 h-8 rounded border border-red-500 text-red-600 hover:bg-red-500 hover:text-white transition cursor-pointer"
                                                             ><i class="fa fa-trash" aria-hidden="true"></i></button>
                                                         </form>
@@ -647,12 +672,12 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
     <div class="bg-white shadow-2xl rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4">
         <div class="flex items-center justify-between gap-4 border-b border-gray-200 pb-3">
             <h2 id="ai-theme-modal-title" class="text-xl font-semibold text-brand-1">
-                <?= aiAdminEscape($isEditingTheme ? $t('ai:theme_edit_heading') : $t('ai:theme_new_heading')) ?>
+                <?= aiAdminEscape($isEditingTheme ? $languageService->translate('ai:theme_edit_heading') : $languageService->translate('ai:theme_new_heading')) ?>
             </h2>
             <button
                 type="button"
                 id="ai-theme-modal-close"
-                aria-label="<?= aiAdminEscape($t('ai:action_cancel')) ?>"
+                aria-label="<?= aiAdminEscape($languageService->translate('ai:action_cancel')) ?>"
                 class="w-8 h-8 rounded-full border border-gray-300 text-gray-700 hover:bg-gray-100 cursor-pointer flex items-center justify-center"
             ><i class="fa fa-times"></i></button>
         </div>
@@ -678,7 +703,7 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
             </div>
 
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1" for="theme-name"><?= aiAdminEscape($t('ai:theme_name')) ?></label>
+                <label class="block text-sm font-medium text-gray-700 mb-1" for="theme-name"><?= aiAdminEscape($languageService->translate('ai:theme_name')) ?></label>
                 <input
                     id="theme-name"
                     type="text"
@@ -692,7 +717,7 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
             </div>
 
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1" for="theme-slug"><?= aiAdminEscape($t('ai:theme_slug')) ?></label>
+                <label class="block text-sm font-medium text-gray-700 mb-1" for="theme-slug"><?= aiAdminEscape($languageService->translate('ai:theme_slug')) ?></label>
                 <input
                     id="theme-slug"
                     type="text"
@@ -707,16 +732,16 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
 
             <div class="md:col-span-2">
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
-                    <label class="text-sm font-medium text-gray-700" for="theme-prompt"><?= aiAdminEscape($t('ai:theme_prompt')) ?></label>
+                    <label class="text-sm font-medium text-gray-700" for="theme-prompt"><?= aiAdminEscape($languageService->translate('ai:theme_prompt')) ?></label>
                     <div class="flex items-center gap-3">
                         <button
                             type="button"
                             id="ai-generate-prompt-btn"
-                            title="<?= aiAdminEscape($t('ai:prompt_generate_hint')) ?>"
+                            title="<?= aiAdminEscape($languageService->translate('ai:prompt_generate_hint')) ?>"
                             class="<?= $isReadOnlyTheme ? 'hidden ' : '' ?>px-2.5 py-1 rounded border border-brand-1 text-brand-1 text-xs font-medium hover:bg-brand-1 hover:text-white transition cursor-pointer inline-flex items-center gap-1.5"
                         >
                             <i class="fa fa-wand-magic-sparkles" aria-hidden="true"></i>
-                            <span><?= aiAdminEscape($t('ai:action_generate_prompt')) ?></span>
+                            <span><?= aiAdminEscape($languageService->translate('ai:action_generate_prompt')) ?></span>
                         </button>
                         <span id="theme-prompt-counter" class="text-xs text-gray-500">0 / <?= AiSchema::PROMPT_MAX ?></span>
                     </div>
@@ -730,12 +755,12 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                     <?= $isReadOnlyTheme ? 'readonly' : '' ?>
                     class="w-full px-3 py-2 rounded border border-gray-300 <?= $isReadOnlyTheme ? 'bg-gray-100' : 'bg-white' ?> text-gray-900 text-sm focus:outline-none focus:border-brand-1"
                 ><?= aiAdminEscape($themeForm['prompt'] ?? '') ?></textarea>
-                <p class="mt-1 text-xs text-gray-500"><?= aiAdminEscape($t('ai:theme_prompt_spintax_hint')) ?></p>
+                <p class="mt-1 text-xs text-gray-500"><?= aiAdminEscape($languageService->translate('ai:theme_prompt_spintax_hint')) ?></p>
             </div>
 
             <div class="md:col-span-2">
                 <div class="flex items-center justify-between mb-1">
-                    <label class="text-sm font-medium text-gray-700" for="theme-negative-prompt"><?= aiAdminEscape($t('ai:theme_negative_prompt')) ?></label>
+                    <label class="text-sm font-medium text-gray-700" for="theme-negative-prompt"><?= aiAdminEscape($languageService->translate('ai:theme_negative_prompt')) ?></label>
                     <span id="theme-negative-counter" class="text-xs text-gray-500">0 / <?= AiSchema::NEGATIVE_PROMPT_MAX ?></span>
                 </div>
                 <textarea
@@ -748,6 +773,12 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                 ><?= aiAdminEscape($themeForm['negativePrompt'] ?? '') ?></textarea>
             </div>
 
+            <div id="theme-preview-source" class="md:col-span-2 <?= $isReadOnlyTheme ? 'hidden' : '' ?>">
+                <label class="block text-sm font-medium text-gray-700 mb-1" for="theme-preview-file"><?= aiAdminEscape($languageService->translate('ai:preview_source')) ?></label>
+                <input id="theme-preview-file" type="file" name="preview_source" accept="image/jpeg,image/png,image/webp" aria-describedby="theme-preview-file-help" class="block w-full text-sm text-gray-700">
+                <p id="theme-preview-file-help" class="mt-1 text-xs text-gray-500"><?= aiAdminEscape($languageService->translate('ai:preview_source_help')) ?></p>
+            </div>
+
             <div class="md:col-span-2 flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-gray-200">
                 <button
                     type="submit"
@@ -755,19 +786,20 @@ $secondaryBtnClasses = (string) constant('ADMIN_SECONDARY_BUTTON_CLASSES');
                     value="save_theme"
                     id="ai-modal-save-btn"
                     class="<?= $isReadOnlyTheme ? 'hidden ' : '' ?>order-3 h-12 px-6 rounded-full bg-brand-1 text-white font-bold hover:opacity-90 transition cursor-pointer"
-                ><?= aiAdminEscape($t('ai:action_save')) ?></button>
+                ><?= aiAdminEscape($languageService->translate('ai:action_save')) ?></button>
                 <button
                     type="submit"
                     name="action"
                     value="save_and_preview"
+                    formenctype="multipart/form-data"
                     id="ai-modal-generate-btn"
                     class="<?= $isReadOnlyTheme ? 'hidden ' : '' ?>order-2 h-12 px-5 rounded-full border-2 border-green-600 text-green-700 font-bold hover:bg-green-600 hover:text-white transition cursor-pointer"
-                ><?= aiAdminEscape($t('ai:action_generate_preview')) ?></button>
+                ><?= aiAdminEscape($languageService->translate('ai:action_generate_preview')) ?></button>
                 <button
                     type="button"
                     id="ai-theme-modal-cancel"
                     class="order-1 <?= aiAdminEscape($secondaryBtnClasses) ?>"
-                ><?= aiAdminEscape($t('ai:action_cancel')) ?></button>
+                ><?= aiAdminEscape($languageService->translate('ai:action_cancel')) ?></button>
             </div>
         </form>
     </div>

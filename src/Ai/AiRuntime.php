@@ -134,16 +134,27 @@ final class AiRuntime
     }
 
     /**
-     * @return array{day: string, dayCount: int, eventCount: int}
+     * @return array{day: string, dayCount: int|null, eventCount: int|null}
      */
     public static function usage(): array
     {
-        return self::store()->readUsage();
+        try {
+            return self::store()->readUsage();
+        } catch (\JsonException | \RuntimeException) {
+            return ['day' => date('Y-m-d'), 'dayCount' => null, 'eventCount' => null];
+        }
     }
 
-    public static function incrementUsage(): void
+    /** @param array<string, mixed> $profile */
+    public static function transformPreview(AiJob $job, array $profile): AiResult
     {
-        self::store()->incrementUsage();
+        $adapter = self::registry()->get($profile['driver']);
+        $limit = (int) (ConfigurationService::getInstance()->getConfiguration()['ai']['max_jobs_per_event'] ?? 0);
+        if (!self::store()->reserveUsage($limit)) {
+            return new AiResult(ok: false, status: 'failed', errorCode: 'BUDGET_EXCEEDED');
+        }
+
+        return $adapter->transform($job, $profile);
     }
 
     /**
@@ -160,15 +171,12 @@ final class AiRuntime
         return new AiQueueService(
             store: self::store(),
             sourceRootDir: FolderEnum::TEMP->absolute(),
-            aiOutputDir: '',
             providerConfigs: self::profiles(),
             themeManager: self::themeManager(),
             settings: $settings,
             registry: self::registry(),
             launcher: $launch ? [self::class, 'launchWorker'] : null,
-            publisher: GalleryPublisher::publish(...),
             jobDeadlineSeconds: max(AiQueueService::JOB_DEADLINE_SECONDS, $configTimeout + 20),
-            collageAssembler: GalleryPublisher::assembleCollage(...),
         );
     }
 
@@ -190,7 +198,6 @@ final class AiRuntime
                 return ['ok' => false, 'message' => 'No demo image found for preview generation.'];
             }
 
-            $adapter = self::registry()->get($profile['driver']);
             $profileForCall = $profile;
             if (!empty($theme['modelOverride'])) {
                 $profileForCall['model'] = (string) $theme['modelOverride'];
@@ -208,7 +215,7 @@ final class AiRuntime
                 providerOptions: ['aiOutputDir' => ''],
             );
             try {
-                $result = $adapter->transform($job, $profileForCall);
+                $result = self::transformPreview($job, $profileForCall);
             } finally {
                 if (is_file($normalizedPath)) {
                     @unlink($normalizedPath);
@@ -243,8 +250,6 @@ final class AiRuntime
                     @unlink($oldPath);
                 }
             }
-
-            self::incrementUsage();
 
             return ['ok' => true, 'previewImage' => $fileName];
         };

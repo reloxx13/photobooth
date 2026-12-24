@@ -73,45 +73,49 @@ if ($action === 'reset') {
 
     // Remove images, videos and database
     if ($resetOptions['remove_media']) {
+        $removeMedia = static function () use ($beginReset, $logger): void {
+            $beginReset();
+            $logger->info('Remove media.');
+            $imageFolders = [
+                FolderEnum::IMAGES->absolute(),
+                FolderEnum::KEYING->absolute(),
+                FolderEnum::PRINT->absolute(),
+                FolderEnum::QR->absolute(),
+                FolderEnum::TEST->absolute(),
+                FolderEnum::THUMBS->absolute(),
+                FolderEnum::TEMP->absolute(),
+            ];
+            $filesystem = new Filesystem();
+            $finder = (new Finder())
+                ->files()
+                ->in($imageFolders)
+                ->name(['*.jpg', '*.mp4', '*.gif']);
+            foreach ($finder as $file) {
+                $logger->info($file->getRealPath() . ' deleted.');
+                $filesystem->remove($file->getRealPath());
+            }
+            $filesystem->remove(glob(FolderEnum::TEST->absolute() . DIRECTORY_SEPARATOR . '*-text.png') ?: []);
+
+            $aiJobsDir = FolderEnum::VAR->absolute() . DIRECTORY_SEPARATOR . 'ai-jobs';
+            if (is_dir($aiJobsDir)) {
+                foreach (['ai_*.tmp', 'ai_*_in.jpg'] as $pattern) {
+                    $filesystem->remove(glob($aiJobsDir . DIRECTORY_SEPARATOR . $pattern) ?: []);
+                }
+            }
+
+            $database = DatabaseManagerService::getInstance();
+            if ($database->clearDB()) {
+                $logger->debug($database->databaseFile . ' deleted.');
+            }
+
+            ImageMetadataCacheService::getInstance()->clear();
+            $logger->debug('Image metadata cache cleared.');
+        };
+
         try {
-            RemoteStorageQueueService::getInstance()->resetMedia(static function () use ($beginReset, $logger): void {
-                $beginReset();
-                $logger->info('Remove media.');
-                $imageFolders = [
-                    FolderEnum::IMAGES->absolute(),
-                    FolderEnum::KEYING->absolute(),
-                    FolderEnum::PRINT->absolute(),
-                    FolderEnum::QR->absolute(),
-                    FolderEnum::TEST->absolute(),
-                    FolderEnum::THUMBS->absolute(),
-                    FolderEnum::TEMP->absolute(),
-                ];
-                $filesystem = new Filesystem();
-                $finder = (new Finder())
-                    ->files()
-                    ->in($imageFolders)
-                    ->name(['*.jpg', '*.mp4', '*.gif']);
-                foreach ($finder as $file) {
-                    $logger->info($file->getRealPath() . ' deleted.');
-                    $filesystem->remove($file->getRealPath());
-                }
-                $filesystem->remove(glob(FolderEnum::TEST->absolute() . DIRECTORY_SEPARATOR . '*-text.png') ?: []);
-
-                $aiJobsDir = FolderEnum::VAR->absolute() . DIRECTORY_SEPARATOR . 'ai-jobs';
-                if (is_dir($aiJobsDir)) {
-                    foreach (['ai_*.json', 'ai_*.tmp', 'ai_*_in.jpg'] as $pattern) {
-                        $filesystem->remove(glob($aiJobsDir . DIRECTORY_SEPARATOR . $pattern) ?: []);
-                    }
-                }
-
-                $database = DatabaseManagerService::getInstance();
-                if ($database->clearDB()) {
-                    $logger->debug($database->databaseFile . ' deleted.');
-                }
-
-                ImageMetadataCacheService::getInstance()->clear();
-                $logger->debug('Image metadata cache cleared.');
-            });
+            \Photobooth\Ai\AiRuntime::store()->resetMedia(
+                static fn () => RemoteStorageQueueService::getInstance()->resetMedia($removeMedia),
+            );
         } catch (\Throwable $error) {
             $logger->error('Media reset failed.', ['error' => $error->getMessage()]);
             http_response_code(500);
@@ -464,6 +468,7 @@ if ($action === 'reset') {
             exit;
         }
         try {
+            $configurationService->load();
             \Photobooth\Ai\AiRuntime::autoThemeService()->triggerIfNeeded($configurationService->getConfiguration());
         } catch (\Throwable $exception) {
             // Never block saving admin settings if background auto-theme trigger fails.

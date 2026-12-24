@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Photobooth\Ai;
 
-use RuntimeException;
-
 /**
  * Job lifecycle: enqueue (fast, no provider call), process (worker), cancel, status.
  * States: queued -> running -> completed | failed | fallback | canceled.
@@ -22,12 +20,6 @@ final class AiQueueService
     /** @var callable(string): void */
     private $launcher;
 
-    /** @var (callable(string, string, array<string, mixed>, bool, string): ?string)|null */
-    private $publisher;
-
-    /** @var (callable(list<string>, string, bool): bool)|null */
-    private $collageAssembler;
-
     /** @var callable(int): void */
     private $sleeper;
 
@@ -35,26 +27,19 @@ final class AiQueueService
      * @param list<array<string, mixed>> $providerConfigs
      * @param array<string, mixed> $settings maxJobsPerDay, maxJobsPerEvent (0 = unlimited)
      * @param (callable(string): void)|null $launcher Starts the background worker for a job id.
-     * @param (callable(string, string, array<string, mixed>, bool, string): ?string)|null $publisher Registers a result in the gallery and returns the gallery file name.
      * @param (callable(int): void)|null $sleeper Sleep function in microseconds (injectable for tests).
-     * @param (callable(list<string>, string, bool): bool)|null $collageAssembler Assembles transformed single collage photos.
      */
     public function __construct(
         private readonly AiJobStore $store,
         private readonly string $sourceRootDir,
-        private readonly string $aiOutputDir,
         private readonly array $providerConfigs,
         private readonly ThemeManager $themeManager,
         private readonly array $settings = [],
         ?ProviderRegistry $registry = null,
         ?callable $launcher = null,
-        ?callable $publisher = null,
         ?callable $sleeper = null,
         private readonly int $jobDeadlineSeconds = self::JOB_DEADLINE_SECONDS,
-        ?callable $collageAssembler = null,
     ) {
-        $this->publisher = $publisher;
-        $this->collageAssembler = $collageAssembler;
         $this->sleeper = $sleeper ?? static function (int $microseconds): void {
             usleep($microseconds);
         };
@@ -80,7 +65,7 @@ final class AiQueueService
     /**
      * @return array<string, mixed>
      */
-    public function enqueue(string $owner, string $themeId, string $sourceFile, string $clientRequestId, bool $applyFrame = false, string $sourceStyle = 'photo'): array
+    public function enqueue(string $owner, string $themeId, string $sourceFile, string $clientRequestId, bool $applyFrame = false, string $sourceStyle = 'photo', ?string $collageLayout = null): array
     {
         $clientRequestId = substr(trim($clientRequestId), 0, 128);
         if ($clientRequestId !== '') {
@@ -94,19 +79,11 @@ final class AiQueueService
         if ($theme === null || empty($theme['enabled'])) {
             return $this->reject($clientRequestId, $themeId, 'THEME_NOT_FOUND');
         }
-        $sourcePath = $this->resolveSource($sourceFile);
-        if ($sourcePath === null) {
-            return $this->reject($clientRequestId, $themeId, 'INVALID_SOURCE');
-        }
         if ($this->chainFor($theme) === []) {
             return $this->reject($clientRequestId, $themeId, 'NOT_CONFIGURED');
         }
 
-        $this->store->ensureDir();
-        $lock = fopen($this->store->dir() . DIRECTORY_SEPARATOR . 'enqueue.lock', 'c');
-        if ($lock === false || !flock($lock, LOCK_EX)) {
-            throw new RuntimeException('Unable to lock AI queue.');
-        }
+        $lock = $this->store->lock('enqueue');
         try {
             $this->cleanupExpired();
             if ($clientRequestId !== '') {
@@ -115,7 +92,11 @@ final class AiQueueService
                     return $existing;
                 }
             }
-            if ($this->budgetExceeded()) {
+            $sourcePath = $this->resolveSource($sourceFile);
+            if ($sourcePath === null || ($sourceStyle === 'collage' && $this->resolveCollageSources($sourceFile, $collageLayout) === [])) {
+                return $this->reject($clientRequestId, $themeId, 'INVALID_SOURCE');
+            }
+            if (!$this->reserveUsage()) {
                 return $this->reject($clientRequestId, $themeId, 'BUDGET_EXCEEDED');
             }
 
@@ -129,6 +110,7 @@ final class AiQueueService
                 'status' => 'queued',
                 'sourceFile' => basename($sourcePath),
                 'sourceStyle' => $sourceStyle === 'collage' ? 'collage' : 'photo',
+                'collageLayout' => $collageLayout,
                 'applyFrameToResult' => $applyFrame,
                 'outputFile' => null,
                 'profileId' => null,
@@ -139,7 +121,6 @@ final class AiQueueService
                 'updatedAt' => $now,
             ];
             $this->store->write($state);
-            $this->countUsage();
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);
@@ -171,7 +152,7 @@ final class AiQueueService
         }
 
         try {
-            $state = $this->store->read($jobId) ?? $state;
+            $state = $this->store->read($jobId);
             if (($state['status'] ?? '') !== 'queued') {
                 return $state;
             }
@@ -184,21 +165,14 @@ final class AiQueueService
 
             $deadline = microtime(true) + max(1, $this->jobDeadlineSeconds);
             $owner = (string) ($state['owner'] ?? '');
-            $parallelLockPath = $this->store->dir() . DIRECTORY_SEPARATOR . 'parallel.lock';
             while (true) {
-                $parallelLock = fopen($parallelLockPath, 'c');
-                if ($parallelLock === false || !flock($parallelLock, LOCK_EX)) {
-                    if (is_resource($parallelLock)) {
-                        fclose($parallelLock);
-                    }
-                    throw new RuntimeException('Unable to lock AI parallel counter.');
-                }
+                $parallelLock = $this->store->lock('parallel');
                 try {
-                    if ($this->isCanceled($jobId)) {
+                    if ($this->isStopped($jobId)) {
                         return $this->store->read($jobId);
                     }
                     if ($this->countRunning($owner) < self::MAX_PARALLEL) {
-                        $started = $this->withStateLock($jobId, function () use ($jobId, &$state): bool {
+                        $started = $this->store->withStateLock($jobId, function () use ($jobId, &$state): bool {
                             $current = $this->store->read($jobId);
                             if ($current === null) {
                                 return false;
@@ -230,11 +204,12 @@ final class AiQueueService
                 ($this->sleeper)(250_000);
             }
 
-            $isCollage = ($state['sourceStyle'] ?? 'photo') === 'collage';
-            $collageSources = ($isCollage && $this->collageAssembler !== null)
-                ? $this->resolveCollageSources((string) $state['sourceFile'])
-                : [];
-            if ($collageSources !== []) {
+            if (($state['sourceStyle'] ?? 'photo') === 'collage') {
+                $collageSources = $this->resolveCollageSources((string) $state['sourceFile'], $state['collageLayout'] ?? null);
+                if ($collageSources === []) {
+                    return $this->finish($state, 'failed', 'INVALID_SOURCE');
+                }
+
                 return $this->processCollage($state, $theme, $chain, $collageSources);
             }
 
@@ -252,47 +227,16 @@ final class AiQueueService
 
                 return $this->finish($state, 'failed', $res['errorCode']);
             }
-            $canceled = $this->withStateLock($jobId, function () use ($jobId): ?array {
-                $current = $this->store->read($jobId);
-                if ($current !== null && ($current['status'] ?? '') === 'canceled') {
-                    return $current;
-                }
-
-                return null;
-            });
-            if ($canceled !== null) {
-                if (isset($res['outputPath'])) {
-                    @unlink($res['outputPath']);
-                }
-
-                return $canceled;
-            }
-            if (isset($res['outputPath'])) {
-                $state['outputFile'] = basename($res['outputPath']);
-            }
-            if ($this->publisher !== null) {
-                $sourceStyle = (string) ($state['sourceStyle'] ?? 'photo');
-                if (isset($res['outputBytes'])) {
-                    $gallery = GalleryPublisher::publishBytes($res['outputBytes'], (string) $state['sourceFile'], $theme, (bool) $state['applyFrameToResult'], $sourceStyle);
-                } else {
-                    $gallery = ($this->publisher)($res['outputPath'], (string) $state['sourceFile'], $theme, (bool) $state['applyFrameToResult'], $sourceStyle);
-                }
-                if ($gallery === null) {
-                    if (isset($res['outputPath'])) {
-                        @unlink($res['outputPath']);
-                    }
-
-                    return $this->finish($state, 'failed', 'PUBLISH_FAILED');
-                }
-                if (isset($res['outputPath'])) {
-                    @unlink($res['outputPath']);
-                }
-                $state['outputFile'] = $gallery;
-            }
             $state['profileId'] = $res['profileId'];
             $state['durationMs'] = $res['durationMs'];
 
-            return $this->finish($state, $res['usedFallback'] ? 'fallback' : 'completed', null);
+            return $this->finish($state, $res['usedFallback'] ? 'fallback' : 'completed', null, static fn () => GalleryPublisher::publishBytes(
+                $res['outputBytes'],
+                (string) $state['sourceFile'],
+                $theme,
+                (bool) $state['applyFrameToResult'],
+                (string) ($state['sourceStyle'] ?? 'photo'),
+            ));
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);
@@ -313,24 +257,11 @@ final class AiQueueService
         $jobId = (string) $state['jobId'];
         $total = count($collageSources);
         $deadline = microtime(true) + max($this->jobDeadlineSeconds, $total * 45);
-        $initCanceled = $this->withStateLock($jobId, function () use ($jobId, $total, &$state): ?array {
-            $current = $this->store->read($jobId);
-            if ($current !== null && ($current['status'] ?? '') === 'canceled') {
-                return $current;
-            }
-            $state['progress'] = ['completed' => 0, 'total' => $total];
-            $state['updatedAt'] = time();
-            $this->store->write($state);
-
-            return null;
-        });
-        if ($initCanceled !== null) {
-            return $initCanceled;
+        $state['progress'] = ['completed' => 0, 'total' => $total];
+        if (!$this->saveProgress($state)) {
+            return $this->store->read($jobId);
         }
 
-        $useInMemory = $this->aiOutputDir === '';
-        /** @var list<string> $transformedPaths */
-        $transformedPaths = [];
         $transformedBytes = [];
         $totalDurationMs = 0;
         $anyFallback = false;
@@ -338,34 +269,18 @@ final class AiQueueService
         $collageSeed = random_int(0, PHP_INT_MAX);
 
         foreach ($collageSources as $index => $singleSourcePath) {
-            $latest = $this->store->read($jobId);
-            if ($latest !== null && ($latest['status'] ?? null) === 'canceled') {
-                foreach ($transformedPaths as $p) {
-                    @unlink($p);
-                }
-
-                return $latest;
-            }
-            if ($index > 0 && $this->budgetExceeded()) {
-                foreach ($transformedPaths as $p) {
-                    @unlink($p);
-                }
-
+            if ($index > 0 && !$this->reserveUsage()) {
                 return $this->finish($state, 'failed', 'BUDGET_EXCEEDED');
             }
 
-            $collageDir = $useInMemory ? null : $this->aiOutputDir;
             $normalized = $this->store->dir() . DIRECTORY_SEPARATOR . $jobId . '_' . $index . '_in.jpg';
             $input = ImageNormalizer::normalize($singleSourcePath, $normalized) ?? $singleSourcePath;
             try {
-                $res = $this->runChainForImage($state, $theme, $chain, $input, $deadline, $jobId . '_p' . $index, $index, $collageSeed, $collageDir);
+                $res = $this->runChainForImage($state, $theme, $chain, $input, $deadline, $jobId . '_p' . $index, $index, $collageSeed);
             } finally {
                 @unlink($normalized);
             }
             if (!$res['ok']) {
-                foreach ($transformedPaths as $p) {
-                    @unlink($p);
-                }
                 if ($res['errorCode'] === 'CANCELED') {
                     return $this->store->read($jobId);
                 }
@@ -373,110 +288,49 @@ final class AiQueueService
                 return $this->finish($state, 'failed', $res['errorCode']);
             }
 
-            if ($useInMemory) {
-                if (!isset($res['outputBytes'])) {
-                    @unlink($res['outputPath']);
-
-                    return $this->finish($state, 'failed', 'PROVIDER_ERROR');
-                }
-                $transformedBytes[] = $res['outputBytes'];
-            } else {
-                if (!isset($res['outputPath'])) {
-                    return $this->finish($state, 'failed', 'PROVIDER_ERROR');
-                }
-                $transformedPaths[] = $res['outputPath'];
-            }
+            $transformedBytes[] = $res['outputBytes'];
             $totalDurationMs += $res['durationMs'];
             $anyFallback = $anyFallback || $res['usedFallback'];
             $lastProfileId = $res['profileId'];
-            if ($index > 0) {
-                $this->countUsage();
-            }
-            $stepCanceled = $this->withStateLock($jobId, function () use ($jobId, $index, &$state): ?array {
-                $current = $this->store->read($jobId);
-                if ($current !== null && ($current['status'] ?? '') === 'canceled') {
-                    return $current;
-                }
-                $state['progress']['completed'] = $index + 1;
-                $state['updatedAt'] = time();
-                $this->store->write($state);
-
-                return null;
-            });
-            if ($stepCanceled !== null) {
-                foreach ($transformedPaths as $p) {
-                    @unlink($p);
-                }
-
-                return $stepCanceled;
+            $state['progress']['completed'] = $index + 1;
+            if (!$this->saveProgress($state)) {
+                return $this->store->read($jobId);
             }
         }
 
-        $canceled = $this->withStateLock($jobId, function () use ($jobId): ?array {
-            $current = $this->store->read($jobId);
-            if ($current !== null && ($current['status'] ?? '') === 'canceled') {
-                return $current;
-            }
-
-            return null;
-        });
-        if ($canceled !== null) {
-            foreach ($transformedPaths as $p) {
-                @unlink($p);
-            }
-
-            return $canceled;
-        }
-
-        if ($useInMemory) {
-            $collageImage = GalleryPublisher::assembleCollageFromBytes($transformedBytes, (bool) $state['applyFrameToResult']);
-            if ($collageImage === null) {
-                return $this->finish($state, 'failed', 'PUBLISH_FAILED');
-            }
-            $gallery = GalleryPublisher::publishGdImage($collageImage, (string) $state['sourceFile'], $theme, false, 'collage', $transformedBytes);
-            if ($gallery === null) {
-                return $this->finish($state, 'failed', 'PUBLISH_FAILED');
-            }
-            $state['outputFile'] = $gallery;
-            $state['profileId'] = $lastProfileId;
-            $state['durationMs'] = $totalDurationMs;
-
-            return $this->finish($state, $anyFallback ? 'fallback' : 'completed', null);
-        }
-
-        $collageDir = $this->aiOutputDir;
-        if (!is_dir($collageDir)) {
-            @mkdir($collageDir, 0o775, true);
-        }
-        $assembledPath = $collageDir . DIRECTORY_SEPARATOR . $jobId . '_collage.jpg';
-        $assembler = $this->collageAssembler;
-        $assembledOk = $assembler !== null && $assembler($transformedPaths, $assembledPath, (bool) $state['applyFrameToResult']);
-        foreach ($transformedPaths as $p) {
-            @unlink($p);
-        }
-        if (!$assembledOk || !is_file($assembledPath)) {
-            @unlink($assembledPath);
-
+        $collageImage = GalleryPublisher::assembleCollageFromBytes($transformedBytes, (bool) $state['applyFrameToResult'], $state['collageLayout'] ?? null);
+        if ($collageImage === null) {
             return $this->finish($state, 'failed', 'PUBLISH_FAILED');
         }
-
-        if ($this->publisher !== null) {
-            $gallery = ($this->publisher)($assembledPath, (string) $state['sourceFile'], $theme, false, 'collage');
-            if ($gallery === null) {
-                @unlink($assembledPath);
-
-                return $this->finish($state, 'failed', 'PUBLISH_FAILED');
-            }
-            @unlink($assembledPath);
-            $state['outputFile'] = $gallery;
-        } else {
-            $state['outputFile'] = basename($assembledPath);
-        }
-
         $state['profileId'] = $lastProfileId;
         $state['durationMs'] = $totalDurationMs;
 
-        return $this->finish($state, $anyFallback ? 'fallback' : 'completed', null);
+        return $this->finish($state, $anyFallback ? 'fallback' : 'completed', null, static fn () => GalleryPublisher::publishGdImage(
+            $collageImage,
+            (string) $state['sourceFile'],
+            $theme,
+            false,
+            'collage',
+            $transformedBytes,
+        ));
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     */
+    private function saveProgress(array $state): bool
+    {
+        $jobId = (string) $state['jobId'];
+
+        return $this->store->withStateLock($jobId, function () use ($jobId, $state): bool {
+            if (($this->store->read($jobId)['status'] ?? null) !== 'running') {
+                return false;
+            }
+            $state['updatedAt'] = time();
+            $this->store->write($state);
+
+            return true;
+        });
     }
 
     /**
@@ -485,7 +339,7 @@ final class AiQueueService
      * @param array<string, mixed> $state
      * @param array<string, mixed> $theme
      * @param list<array<string, mixed>> $chain
-     * @return array{ok: true, outputBytes: string, profileId: string, durationMs: int, usedFallback: bool}|array{ok: true, outputPath: string, profileId: string, durationMs: int, usedFallback: bool}|array{ok: false, errorCode: string}
+     * @return array{ok: true, outputBytes: string, profileId: string, durationMs: int, usedFallback: bool}|array{ok: false, errorCode: string}
      */
     private function runChainForImage(
         array &$state,
@@ -496,7 +350,6 @@ final class AiQueueService
         string $callJobId = '',
         ?int $variantIndex = null,
         ?int $variantSeed = null,
-        ?string $outputDirOverride = null,
     ): array {
         $jobId = (string) $state['jobId'];
         $adapterJobId = $callJobId !== '' ? $callJobId : $jobId;
@@ -511,7 +364,7 @@ final class AiQueueService
                 continue;
             }
             foreach ([false, true] as $isRetry) {
-                if ($this->isCanceled($jobId)) {
+                if ($this->isStopped($jobId)) {
                     return ['ok' => false, 'errorCode' => 'CANCELED'];
                 }
                 $remaining = (int) floor($deadline - microtime(true));
@@ -528,7 +381,7 @@ final class AiQueueService
                     negativePrompt: $resolvedNegative,
                     applyFrameToResult: (bool) $state['applyFrameToResult'],
                     timeoutSeconds: $timeout,
-                    providerOptions: ['aiOutputDir' => $outputDirOverride ?? $this->aiOutputDir],
+                    providerOptions: ['aiOutputDir' => ''],
                 );
                 $profileForCall = $profile;
                 $profileForCall['timeoutSeconds'] = $timeout;
@@ -537,20 +390,10 @@ final class AiQueueService
                 }
                 $state['attempts'] = (int) $state['attempts'] + 1;
                 $result = $driver->transform($job, $profileForCall);
-                $expectInMemory = ($outputDirOverride ?? $this->aiOutputDir) === '';
-                if ($expectInMemory && $result->ok && $result->outputImageBytes !== null && $result->outputImageBytes !== '') {
+                if ($result->ok && $result->outputImageBytes !== null && $result->outputImageBytes !== '') {
                     return [
                         'ok' => true,
                         'outputBytes' => $result->outputImageBytes,
-                        'profileId' => (string) ($profile['id'] ?? ''),
-                        'durationMs' => $result->durationMs,
-                        'usedFallback' => $index > 0,
-                    ];
-                }
-                if (!$expectInMemory && $result->ok && $result->outputImagePath !== null && is_file($result->outputImagePath)) {
-                    return [
-                        'ok' => true,
-                        'outputPath' => $result->outputImagePath,
                         'profileId' => (string) ($profile['id'] ?? ''),
                         'durationMs' => $result->durationMs,
                         'usedFallback' => $index > 0,
@@ -573,12 +416,17 @@ final class AiQueueService
      *
      * @return list<string>
      */
-    private function resolveCollageSources(string $sourceFile): array
+    private function resolveCollageSources(string $sourceFile, ?string $collageLayout): array
     {
+        $settings = GalleryPublisher::collageSettings($collageLayout);
+        if ($settings === null) {
+            return [];
+        }
+        $limit = $settings['limit'];
         $base = pathinfo($sourceFile, PATHINFO_FILENAME);
         $ext = pathinfo($sourceFile, PATHINFO_EXTENSION) ?: 'jpg';
         $paths = [];
-        for ($i = 0; $i < 8; $i++) {
+        for ($i = 0; $i <= $limit; $i++) {
             $resolved = $this->resolveSource($base . '-' . $i . '.' . $ext);
             if ($resolved === null) {
                 break;
@@ -586,7 +434,7 @@ final class AiQueueService
             $paths[] = $resolved;
         }
 
-        return count($paths) >= 2 ? $paths : [];
+        return count($paths) === $limit ? $paths : [];
     }
 
     /**
@@ -598,7 +446,7 @@ final class AiQueueService
             return null;
         }
 
-        return $this->withStateLock($jobId, function () use ($owner, $jobId): ?array {
+        return $this->store->withStateLock($jobId, function () use ($owner, $jobId): ?array {
             $state = $this->store->read($jobId);
             if ($state === null || ($state['owner'] ?? null) !== $owner) {
                 return null;
@@ -631,7 +479,7 @@ final class AiQueueService
             if ((int) ($state['updatedAt'] ?? 0) < $cutoff) {
                 $id = (string) $state['jobId'];
                 $this->store->delete($id);
-                $stateLock = $this->stateLockPath($id);
+                $stateLock = $this->store->dir() . DIRECTORY_SEPARATOR . $id . '.state.lock';
                 if (is_file($stateLock)) {
                     @unlink($stateLock);
                 }
@@ -670,7 +518,7 @@ final class AiQueueService
         }
         $effective = $this->effectiveStatus($state);
         if ($effective !== ($state['status'] ?? '')) {
-            return $this->withStateLock($jobId, function () use ($owner, $jobId): ?array {
+            return $this->store->withStateLock($jobId, function () use ($owner, $jobId): ?array {
                 $current = $this->store->read($jobId);
                 if ($current === null || ($current['owner'] ?? null) !== $owner) {
                     return null;
@@ -719,31 +567,32 @@ final class AiQueueService
     }
 
     /** @phpstan-impure */
-    private function isCanceled(string $jobId): bool
+    private function isStopped(string $jobId): bool
     {
-        return ($this->store->read($jobId)['status'] ?? '') === 'canceled';
+        return !in_array($this->store->read($jobId)['status'] ?? null, ['queued', 'running'], true);
     }
 
     /**
      * @param array<string, mixed> $state
-     * @return array<string, mixed>
+     * @param (callable(): ?string)|null $publish
+     * @return array<string, mixed>|null
      */
-    private function finish(array $state, string $status, ?string $errorCode): array
+    private function finish(array $state, string $status, ?string $errorCode, ?callable $publish = null): ?array
     {
-        $jobId = (string) ($state['jobId'] ?? '');
-        if (!AiJobStore::isValidId($jobId)) {
-            $state['status'] = $status;
-            $state['errorCode'] = $errorCode;
-            $state['updatedAt'] = time();
-            $this->store->write($state);
+        $jobId = (string) $state['jobId'];
 
-            return $state;
-        }
-
-        return $this->withStateLock($jobId, function () use ($jobId, $state, $status, $errorCode): array {
+        // Cancel and media reset must see either an unpublished job or the final gallery result.
+        return $this->store->withStateLock($jobId, function () use ($jobId, $state, $status, $errorCode, $publish): ?array {
             $current = $this->store->read($jobId);
-            if ($current !== null && ($current['status'] ?? '') === 'canceled') {
+            if ($current === null || $current['status'] !== $state['status']) {
                 return $current;
+            }
+            if ($publish !== null) {
+                $state['outputFile'] = $publish();
+                if ($state['outputFile'] === null) {
+                    $status = 'failed';
+                    $errorCode = 'PUBLISH_FAILED';
+                }
             }
             $state['status'] = $status;
             $state['errorCode'] = $errorCode;
@@ -752,34 +601,6 @@ final class AiQueueService
 
             return $state;
         });
-    }
-
-    /**
-     * @template T
-     * @param callable(): T $callback
-     * @return T
-     */
-    private function withStateLock(string $jobId, callable $callback): mixed
-    {
-        $this->store->ensureDir();
-        $lock = fopen($this->stateLockPath($jobId), 'c');
-        if ($lock === false || !flock($lock, LOCK_EX)) {
-            if (is_resource($lock)) {
-                fclose($lock);
-            }
-            throw new RuntimeException('Unable to lock AI job state.');
-        }
-        try {
-            return $callback();
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-        }
-    }
-
-    private function stateLockPath(string $jobId): string
-    {
-        return $this->store->dir() . DIRECTORY_SEPARATOR . $jobId . '.state.lock';
     }
 
     /**
@@ -831,25 +652,11 @@ final class AiQueueService
         return array_values(array_filter(array_map(static fn ($id) => $byId[(string) $id] ?? null, $ids)));
     }
 
-    private function budgetExceeded(): bool
+    private function reserveUsage(): bool
     {
-        $usage = $this->readUsage();
-        $perDay = (int) ($this->settings['maxJobsPerDay'] ?? 0);
-        $perEvent = (int) ($this->settings['maxJobsPerEvent'] ?? 0);
-
-        return ($perDay > 0 && $usage['dayCount'] >= $perDay) || ($perEvent > 0 && $usage['eventCount'] >= $perEvent);
-    }
-
-    private function countUsage(): void
-    {
-        $this->store->incrementUsage();
-    }
-
-    /**
-     * @return array{day: string, dayCount: int, eventCount: int}
-     */
-    private function readUsage(): array
-    {
-        return $this->store->readUsage();
+        return $this->store->reserveUsage(
+            (int) ($this->settings['maxJobsPerEvent'] ?? 0),
+            (int) ($this->settings['maxJobsPerDay'] ?? 0),
+        );
     }
 }

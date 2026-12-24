@@ -26,20 +26,6 @@ final class GalleryPublisher
     private const AI_FILENAME_SEPARATOR = '_ai_';
 
     /**
-     * @param array<string, mixed> $theme
-     * @return string|null File name inside the images folder, or null on failure.
-     */
-    public static function publish(string $aiFile, string $sourceFile, array $theme, bool $applyFrame, string $sourceStyle = 'photo'): ?string
-    {
-        $raw = @file_get_contents($aiFile);
-        if ($raw === false) {
-            return null;
-        }
-
-        return self::publishBytes($raw, $sourceFile, $theme, $applyFrame, $sourceStyle);
-    }
-
-    /**
      * Publishes raw AI image bytes directly to data/tmp (if keep_original), data/images, and data/thumbs.
      *
      * @param array<string, mixed> $theme
@@ -292,28 +278,6 @@ final class GalleryPublisher
         return $image;
     }
 
-    /**
-     * Assembles transformed single collage photos using the configured Photobooth collage layout.
-     *
-     * @param list<string> $transformedPaths
-     */
-    public static function assembleCollage(array $transformedPaths, string $destPath, bool $applyFrame): bool
-    {
-        $config = ConfigurationService::getInstance()->getConfiguration();
-        if (!$applyFrame) {
-            $config['collage']['take_frame'] = 'off';
-        } elseif (trim((string) ($config['collage']['frame'] ?? '')) !== '') {
-            $resolved = self::resolveFramePath(trim((string) $config['collage']['frame']));
-            if ($resolved !== null) {
-                $config['collage']['frame'] = $resolved;
-            } else {
-                $config['collage']['take_frame'] = 'off';
-            }
-        }
-
-        return Collage::createCollage($config, $transformedPaths, $destPath);
-    }
-
     private static function saveOriginal(Image $handler, GdImage $image, string $name, string $permissions): bool
     {
         $tmpTarget = FolderEnum::TEMP->absolute() . DIRECTORY_SEPARATOR . $name;
@@ -327,14 +291,33 @@ final class GalleryPublisher
         return true;
     }
 
+    /** @return array<string, mixed>|null */
+    public static function collageSettings(?string $collageLayout): ?array
+    {
+        $collage = ConfigurationService::getInstance()->getConfiguration()['collage'];
+        $collage['layout'] = $collageLayout ?? $collage['layout'];
+        if (Collage::readLayout($collage['layout'], $collage['orientation'])[1] === null) {
+            return null;
+        }
+        $limits = Collage::calculateLimit($collage);
+        $collage['limit'] = $limits['limit'];
+        $collage['placeholder'] = $limits['placeholderEnabled'];
+
+        return $collage;
+    }
+
     /**
      * Assembles transformed single collage photos from in-memory bytes directly into a GdImage.
      *
      * @param list<string> $rawImages
      */
-    public static function assembleCollageFromBytes(array $rawImages, bool $applyFrame): ?GdImage
+    public static function assembleCollageFromBytes(array $rawImages, bool $applyFrame, ?string $collageLayout = null): ?GdImage
     {
         $config = ConfigurationService::getInstance()->getConfiguration();
+        $config['collage'] = self::collageSettings($collageLayout);
+        if ($config['collage'] === null || count($rawImages) !== $config['collage']['limit']) {
+            return null;
+        }
         if (!$applyFrame) {
             $config['collage']['take_frame'] = 'off';
         } elseif (trim((string) ($config['collage']['frame'] ?? '')) !== '') {
@@ -357,7 +340,13 @@ final class GalleryPublisher
         // Disable flip/rotation so AI frames are placed as returned by the provider.
         $collageConfig->pictureFlip = 'off';
         $collageConfig->pictureRotation = 0;
-        $rendered = Collage::renderCollagePreview($config, $images, null, $collageConfig, compositeText: true);
+        try {
+            $rendered = Collage::renderCollagePreview($config, $images, null, $collageConfig, compositeText: true);
+        } catch (\Throwable $e) {
+            LoggerService::getInstance()->getLogger('main')->warning('AI collage rendering failed.', ['error' => $e->getMessage()]);
+
+            return null;
+        }
 
         return $rendered !== false ? $rendered[0] : null;
     }

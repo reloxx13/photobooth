@@ -28,6 +28,8 @@ These are USD estimates for 100 photo edits. The landscape examples use roughly 
 
 `gemini-nano-banana-2.1` has the same output prices as Nano Banana 3. `gemini-3.1-flash-lite-image` costs $3.36 per 100 at 1K and has lower input rates. `gemini-3-pro-image` costs $13.40 per 100 at either size. The older `gemini-3.1-flash-image` costs $6.70 / $10.10 at 1K / 2K. [Google pricing](https://ai.google.dev/gemini-api/docs/pricing)
 
+In the ComfyUI API workflow, put `{{IMAGE}}` in the `LoadImage` input that reads the photo and `{{PROMPT}}` in the input that encodes the positive prompt. You can also use `{{NEGATIVE_PROMPT}}` and `{{MODEL}}` in their respective inputs. Photobooth checks the required placeholders before uploading the photo.
+
 ## Before the event
 
 - Theme Prompt Manager imports replace the regular themes. Export first if you may need the existing themes later.
@@ -35,6 +37,7 @@ These are USD estimates for 100 photo edits. The landscape examples use roughly 
 - The **Results** column counts the photos and collages currently saved in the gallery for each style.
 - In the theme editor, enter a style name and click **Generate prompt with AI** to create or review both prompts. The editor sends the style name and both prompt fields. The system Auto-Theme uses event and start screen text.
 - Collages process each photo separately. Preview generations also use the provider and count toward event usage.
+- In the style editor, select an optional **Preview source image** before generating a preview. Choose a JPG, PNG, or WebP file up to 4 MB and 24 megapixels. Photobooth sends a resized copy to the configured provider and saves only the generated preview. Leave the field empty to use a demo image.
 - Hosted providers receive the photos they process. ComfyUI runs on your own server. While AI Themes are enabled, Photobooth retains unframed originals so guests can retry or apply another theme.
 - Deleting an AI result on the result screen brings back the original. Guests can then generate a fresh version with the same theme or delete the original separately.
 - Set **Max jobs per event** in **Admin -> AI** to limit usage. `0` means unlimited.
