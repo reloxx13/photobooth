@@ -18,6 +18,7 @@ Please read the license notice [here](https://github.com/PhotoboothProject/photo
 **Features**
 
 - Add AI theme support, with optional source image uploads for style previews.
+- Add an optional AI button in the gallery viewer to apply styles using pre-processed originals from `tmp`.
 - Add selectable AI style sort order (`manual`, `name`, `most_used`, `last_used`, `random`, `enabled_first`) with style pinning, persistent usage tracking in `var/ai-jobs/usage.json`, and automatic switch to `manual` on drag or arrow reordering.
 - Queue FTP/SFTP uploads and remote deletions in the background. Captures and local previews stay available during outages. AI photos and collages use the same queue and QR upload status. Use **Retry all** for queued and failed jobs or use the retry icon to rerun a single job, including a completed one, in the debug panel.
 - FTP/SFTP retries back off during outages. Set the maximum delay or use manual retry after a connection failure.
