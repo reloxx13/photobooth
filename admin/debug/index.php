@@ -57,6 +57,9 @@ echo getNavItemDebug('devlog');
 if (PHP_OS_FAMILY === 'Linux' && function_exists('shell_exec')) {
     echo getNavItemDebug('serverprocesses');
 }
+if (PHP_OS_FAMILY === 'Linux' && function_exists('exec')) {
+    echo getNavItemDebug('cupslog');
+}
 echo getNavItemDebug('bootconfig');
 echo getNavItemDebug('printdb');
 echo getNavItemDebug('installlog');
