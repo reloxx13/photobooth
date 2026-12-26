@@ -59,7 +59,6 @@ if ($action === 'reset') {
         'remove_media' => (bool) ($data['reset']['remove_media'] ?? false),
         'remove_print_db' => (bool) ($data['reset']['remove_print_db'] ?? false),
         'remove_ai_usage' => (bool) ($data['reset']['remove_ai_usage'] ?? false),
-        'remove_ai_theme_usage' => (bool) ($data['reset']['remove_ai_theme_usage'] ?? false),
         'remove_mail_db' => (bool) ($data['reset']['remove_mail_db'] ?? false),
         'remove_config' => (bool) ($data['reset']['remove_config'] ?? false),
     ];
@@ -74,49 +73,49 @@ if ($action === 'reset') {
 
     // Remove images, videos and database
     if ($resetOptions['remove_media']) {
-        $removeMedia = static function () use ($beginReset, $logger): void {
-            $beginReset();
-            $logger->info('Remove media.');
-            $imageFolders = [
-                FolderEnum::IMAGES->absolute(),
-                FolderEnum::KEYING->absolute(),
-                FolderEnum::PRINT->absolute(),
-                FolderEnum::QR->absolute(),
-                FolderEnum::TEST->absolute(),
-                FolderEnum::THUMBS->absolute(),
-                FolderEnum::TEMP->absolute(),
-            ];
-            $filesystem = new Filesystem();
-            $finder = (new Finder())
-                ->files()
-                ->in($imageFolders)
-                ->name(['*.jpg', '*.mp4', '*.gif']);
-            foreach ($finder as $file) {
-                $logger->info($file->getRealPath() . ' deleted.');
-                $filesystem->remove($file->getRealPath());
-            }
-            $filesystem->remove(glob(FolderEnum::TEST->absolute() . DIRECTORY_SEPARATOR . '*-text.png') ?: []);
-
-            $aiJobsDir = FolderEnum::VAR->absolute() . DIRECTORY_SEPARATOR . 'ai-jobs';
-            if (is_dir($aiJobsDir)) {
-                foreach (['ai_*.tmp', 'ai_*_in.jpg'] as $pattern) {
-                    $filesystem->remove(glob($aiJobsDir . DIRECTORY_SEPARATOR . $pattern) ?: []);
-                }
-            }
-
-            $database = DatabaseManagerService::getInstance();
-            if ($database->clearDB()) {
-                $logger->debug($database->databaseFile . ' deleted.');
-            }
-
-            ImageMetadataCacheService::getInstance()->clear();
-            $logger->debug('Image metadata cache cleared.');
-        };
-
         try {
-            \Photobooth\Ai\AiRuntime::store()->resetMedia(
-                static fn () => RemoteStorageQueueService::getInstance()->resetMedia($removeMedia),
-            );
+            \Photobooth\Ai\AiRuntime::store()->resetMedia(static function () use ($beginReset, $logger): void {
+                RemoteStorageQueueService::getInstance()->resetMedia(static function () use ($beginReset, $logger): void {
+                    $beginReset();
+                    $logger->info('Remove media.');
+                    $imageFolders = [
+                        FolderEnum::IMAGES->absolute(),
+                        FolderEnum::KEYING->absolute(),
+                        FolderEnum::PRINT->absolute(),
+                        FolderEnum::QR->absolute(),
+                        FolderEnum::TEST->absolute(),
+                        FolderEnum::THUMBS->absolute(),
+                        FolderEnum::TEMP->absolute(),
+                    ];
+                    $filesystem = new Filesystem();
+                    $finder = (new Finder())
+                        ->files()
+                        ->in($imageFolders)
+                        ->name(['*.jpg', '*.mp4', '*.gif']);
+                    foreach ($finder as $file) {
+                        $logger->info($file->getRealPath() . ' deleted.');
+                        $filesystem->remove($file->getRealPath());
+                    }
+                    $filesystem->remove(glob(FolderEnum::TEST->absolute() . DIRECTORY_SEPARATOR . '*-text.png') ?: []);
+
+                    $aiJobsDir = FolderEnum::VAR->absolute() . DIRECTORY_SEPARATOR . 'ai-jobs';
+                    if (is_dir($aiJobsDir)) {
+                        foreach (['ai_*.tmp', 'ai_*_in.jpg'] as $pattern) {
+                            $filesystem->remove(glob($aiJobsDir . DIRECTORY_SEPARATOR . $pattern) ?: []);
+                        }
+                    }
+
+                    $database = DatabaseManagerService::getInstance();
+                    if ($database->clearDB()) {
+                        $logger->debug($database->databaseFile . ' deleted.');
+                    } elseif (is_file($database->databaseFile)) {
+                        throw new \RuntimeException('Unable to remove the media database.');
+                    }
+
+                    ImageMetadataCacheService::getInstance()->clear();
+                    $logger->debug('Image metadata cache cleared.');
+                });
+            });
         } catch (\Throwable $error) {
             $logger->error('Media reset failed.', ['error' => $error->getMessage()]);
             http_response_code(500);
@@ -143,16 +142,26 @@ if ($action === 'reset') {
         }
     }
 
-    // Reset AI usage counters (preserves per-theme sort statistics)
+    // Reset AI usage counters
     if ($resetOptions['remove_ai_usage']) {
         $logger->info('Reset AI usage counters.');
-        \Photobooth\Ai\AiRuntime::store()->resetUsageCounters();
-    }
-
-    // Reset AI theme usage statistics
-    if ($resetOptions['remove_ai_theme_usage']) {
-        $logger->info('Reset AI theme usage statistics.');
-        \Photobooth\Ai\AiRuntime::store()->resetThemeUsage();
+        $aiJobsDir = FolderEnum::VAR->absolute() . DIRECTORY_SEPARATOR . 'ai-jobs';
+        $aiLockFile = $aiJobsDir . DIRECTORY_SEPARATOR . 'usage.lock';
+        $aiUsageFile = $aiJobsDir . DIRECTORY_SEPARATOR . 'usage.json';
+        if (is_dir($aiJobsDir)) {
+            $lock = fopen($aiLockFile, 'c+');
+            if ($lock !== false) {
+                try {
+                    if (flock($lock, LOCK_EX) && is_file($aiUsageFile)) {
+                        unlink($aiUsageFile);
+                        $logger->debug($aiUsageFile . ' deleted.');
+                    }
+                } finally {
+                    flock($lock, LOCK_UN);
+                    fclose($lock);
+                }
+            }
+        }
     }
 
     // Remove mail database

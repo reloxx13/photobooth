@@ -278,7 +278,7 @@ class DebugPanel {
                 this.remoteUploadMessage = messages.disabled;
             } else if (result.paused) {
                 this.remoteUploadMessage = messages.paused;
-            } else if (result.running && entry === undefined) {
+            } else if (result.running) {
                 this.remoteUploadMessage = messages.running;
             } else {
                 this.remoteUploadMessage = entry === undefined ? messages.finished : '';
