@@ -306,7 +306,7 @@ class RemoteStorageService
 
     protected function loadPrivateKeyContents(string $privateKeyPath, ?string $passphrase): string
     {
-        if (!is_file($privateKeyPath) || !is_readable($privateKeyPath)) {
+        if (str_contains($privateKeyPath, "\0") || !is_file($privateKeyPath) || !is_readable($privateKeyPath)) {
             throw new UnableToLoadPrivateKey('Unable to load SSH private key.');
         }
 
@@ -316,7 +316,11 @@ class RemoteStorageService
         }
 
         try {
-            PublicKeyLoader::loadPrivateKey($contents, $passphrase ?? false);
+            if ($passphrase !== null) {
+                PublicKeyLoader::loadPrivateKey($contents, $passphrase);
+            } else {
+                PublicKeyLoader::loadPrivateKey($contents);
+            }
         } catch (NoKeyLoadedException $exception) {
             throw new UnableToLoadPrivateKey('Unable to load SSH private key.', $exception);
         }
