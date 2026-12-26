@@ -123,6 +123,7 @@ const photoBooth = (function () {
     };
 
     let galleryCloseTimeout;
+    let pendingMailRequests = 0;
     const galleryAutoCloseEvents = ['click', 'touchstart', 'pointerdown', 'keydown', 'input', 'wheel', 'scroll'];
     const maxGalleryAutoCloseSeconds = 2147483;
 
@@ -132,13 +133,18 @@ const photoBooth = (function () {
     };
 
     const isGalleryBusy = function () {
-        return Boolean(photoboothTools.isPrinting) || photoboothTools.overlay?.element?.dataset?.type === 'progress';
+        return (
+            Boolean(photoboothTools.isPrinting) ||
+            pendingMailRequests > 0 ||
+            Boolean(typeof globalGalleryHandle !== 'undefined' && globalGalleryHandle?.isSlideshowRunning?.()) ||
+            photoboothTools.overlay?.element?.dataset?.type === 'progress'
+        );
     };
 
     const resetGalleryCloseTimeout = function () {
         clearTimeout(galleryCloseTimeout);
         const autoCloseMs = getGalleryAutoCloseMs();
-        if (autoCloseMs <= 0 || !gallery.hasClass('gallery--open')) {
+        if (typeof onStandaloneGalleryView !== 'undefined' || autoCloseMs <= 0 || !gallery.hasClass('gallery--open')) {
             return;
         }
         galleryCloseTimeout = setTimeout(() => {
@@ -149,6 +155,8 @@ const photoBooth = (function () {
             api.closeGallery();
         }, autoCloseMs);
     };
+
+    api.resetGalleryCloseTimeout = resetGalleryCloseTimeout;
 
     const stopGalleryAutoClose = function () {
         clearTimeout(galleryCloseTimeout);
@@ -1241,19 +1249,22 @@ const photoBooth = (function () {
         form.classList.add('form');
         form.addEventListener('submit', (event) => {
             event.preventDefault();
-            if (document.querySelector('#send-mail-message')) {
-                document.querySelector('#send-mail-message').remove();
+            const existingMessage = form.querySelector('#send-mail-message');
+            if (existingMessage) {
+                existingMessage.remove();
             }
             const message = document.createElement('div');
             message.id = 'send-mail-message';
             message.classList.add('form-message');
             form.appendChild(message);
-            const submitButton = document.querySelector('#send-mail-submit');
-            submitButton.disabled = true;
+            if (submitButton && submitButton.isConnected) {
+                submitButton.disabled = true;
+            }
             const fd = new FormData(form);
             if (typeof csrf !== 'undefined') {
                 fd.append(csrf.key, csrf.token);
             }
+            pendingMailRequests++;
             fetch(environment.publicFolders.api + '/sendPic.php', {
                 method: 'post',
                 body: fd
@@ -1261,23 +1272,33 @@ const photoBooth = (function () {
                 .then((response) => response.json())
                 .then((data) => {
                     if (data.success) {
-                        document.querySelector('#send-mail-recipient').value = '';
-                        message.classList.add('text-success');
-                        if (data.saved) {
-                            message.textContent = photoboothTools.getTranslation('mailSaved');
-                        } else {
-                            message.textContent = photoboothTools.getTranslation('mailSent');
+                        if (recipientInput && recipientInput.isConnected) {
+                            recipientInput.value = '';
                         }
-                    } else {
+                        if (message && message.isConnected) {
+                            message.classList.add('text-success');
+                            if (data.saved) {
+                                message.textContent = photoboothTools.getTranslation('mailSaved');
+                            } else {
+                                message.textContent = photoboothTools.getTranslation('mailSent');
+                            }
+                        }
+                    } else if (message && message.isConnected) {
                         message.classList.add('text-danger');
                         message.textContent = data.error;
                     }
-                    submitButton.disabled = false;
                 })
                 .catch(() => {
-                    message.classList.add('text-danger');
-                    message.textContent = photoboothTools.getTranslation('mailError');
-                    submitButton.disabled = false;
+                    if (message && message.isConnected) {
+                        message.classList.add('text-danger');
+                        message.textContent = photoboothTools.getTranslation('mailError');
+                    }
+                })
+                .finally(() => {
+                    pendingMailRequests = Math.max(0, pendingMailRequests - 1);
+                    if (submitButton && submitButton.isConnected) {
+                        submitButton.disabled = false;
+                    }
                 });
         });
         body.appendChild(form);

@@ -552,6 +552,8 @@ function initPhotoSwipeFromDOM(gallerySelector) {
             gotoNextSlide();
         }
 
+        gallery.isSlideshowRunning = () => ssRunning;
+
         return gallery;
     };
 
