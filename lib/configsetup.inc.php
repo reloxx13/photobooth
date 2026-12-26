@@ -107,6 +107,11 @@ if (is_file($mailDb)) {
 $printManager = PrintManagerService::getInstance();
 $printDbCount = $printManager->getPrintCountFromDB() ?? 0;
 $aiUsage = \Photobooth\Ai\AiRuntime::usage();
+$aiThemeUsage = \Photobooth\Ai\AiRuntime::themeUsage();
+$aiThemeUsageTotal = 0;
+foreach ($aiThemeUsage as $aiThemeStat) {
+    $aiThemeUsageTotal += $aiThemeStat['count'];
+}
 \Photobooth\Ai\AiRuntime::autoThemeService()->ensureExists();
 $aiThemeOptions = [];
 foreach (\Photobooth\Ai\AiRuntime::configStore()->themes() as $aiTheme) {
@@ -4187,6 +4192,17 @@ return [
                 $languageService->translate('reset:ai_usage_counts'),
                 $aiUsage['eventCount'],
                 (int) ($config['ai']['max_jobs_per_event'] ?? 0) > 0 ? (string) (int) $config['ai']['max_jobs_per_event'] : '∞'
+            ),
+        ],
+        'reset_remove_ai_theme_usage' => [
+            'view' => 'basic',
+            'type' => 'checkbox',
+            'name' => 'reset[remove_ai_theme_usage]',
+            'value' => false,
+            'note' => sprintf(
+                $languageService->translate('reset:ai_theme_usage_counts'),
+                count($aiThemeUsage),
+                $aiThemeUsageTotal
             ),
         ],
         'reset_remove_config' => [
