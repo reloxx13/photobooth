@@ -56,7 +56,9 @@ echo getNavItemDebug('rembglog');
 echo getNavItemDebug('devlog');
 if (PHP_OS_FAMILY === 'Linux' && function_exists('shell_exec')) {
     echo getNavItemDebug('serverprocesses');
-    echo getNavItemDebug('cupslog');
+    if (function_exists('exec')) {
+        echo getNavItemDebug('cupslog');
+    }
 }
 if (PHP_OS_FAMILY === 'Linux' && function_exists('exec')) {
     echo getNavItemDebug('cupslog');

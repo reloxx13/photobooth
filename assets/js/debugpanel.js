@@ -6,11 +6,13 @@ class DebugPanel {
         this.autorefresh = false;
         this.autorefreshIntervalId = null;
         this.currentNavigationId = null;
+        this.requestSeq = 0;
 
         this.buttons = document.querySelectorAll('.debugNavItem');
         this.buttons.forEach((button) => {
             button.addEventListener('click', async (event) => {
                 this.currentNavigationId = event.currentTarget.id;
+                this.requestSeq++;
                 this.cupsFeedback = '';
                 this.updateMenu();
                 await this.fetchContent();
@@ -45,6 +47,7 @@ class DebugPanel {
                 return;
             }
             const navigationId = this.currentNavigationId;
+            const requestSeq = ++this.requestSeq;
             this.cupsEnabling = true;
             this.cupsFeedback = '';
             btn.disabled = true;
@@ -58,7 +61,7 @@ class DebugPanel {
                     body
                 });
                 const html = await response.text();
-                if (navigationId !== this.currentNavigationId) {
+                if (navigationId !== this.currentNavigationId || requestSeq !== this.requestSeq) {
                     return;
                 }
                 if (!response.ok) {
@@ -80,7 +83,7 @@ class DebugPanel {
                 this.debugContent.replaceChildren(content);
                 this.adminContent.scrollTo(scrollLeft, scrollTop);
             } catch (error) {
-                if (navigationId !== this.currentNavigationId) {
+                if (navigationId !== this.currentNavigationId || requestSeq !== this.requestSeq) {
                     return;
                 }
                 if (btn.isConnected) {
@@ -133,6 +136,7 @@ class DebugPanel {
 
     async fetchContent(refreshing = false) {
         const navigationId = this.currentNavigationId;
+        const requestSeq = ++this.requestSeq;
         return fetch(environment.publicFolders.api + '/serverInfo.php?content=' + navigationId)
             .then((response) => {
                 if (!response.ok) {
@@ -141,7 +145,7 @@ class DebugPanel {
                 return response.text();
             })
             .then((html) => {
-                if (navigationId !== this.currentNavigationId) {
+                if (navigationId !== this.currentNavigationId || requestSeq !== this.requestSeq) {
                     return;
                 }
                 const detailsAttribute =
@@ -201,7 +205,7 @@ class DebugPanel {
                 }
             })
             .catch((error) => {
-                if (navigationId === this.currentNavigationId) {
+                if (navigationId === this.currentNavigationId && requestSeq === this.requestSeq) {
                     this.debugContent.textContent = error.message;
                 }
             });
