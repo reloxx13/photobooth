@@ -4199,7 +4199,7 @@ return [
             'type' => 'checkbox',
             'name' => 'reset[remove_ai_theme_usage]',
             'value' => false,
-            'note' => sprintf(
+            'note' => ($aiUsage['eventCount'] === null && $aiThemeUsage === []) ? '–' : sprintf(
                 $languageService->translate('reset:ai_theme_usage_counts'),
                 count($aiThemeUsage),
                 $aiThemeUsageTotal
