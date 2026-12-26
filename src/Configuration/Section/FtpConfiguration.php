@@ -38,6 +38,8 @@ final class FtpConfiguration
                     ->end()
                 ->scalarNode('username')->defaultValue('')->end()
                 ->scalarNode('password')->defaultValue('')->end()
+                ->scalarNode('private_key')->defaultValue('')->end()
+                ->scalarNode('passphrase')->defaultValue('')->end()
                 ->scalarNode('title')->defaultValue('')->end()
                 ->scalarNode('path')->defaultValue('photobooth/%title%')->end()
                 ->scalarNode('url')->defaultValue('')->end()

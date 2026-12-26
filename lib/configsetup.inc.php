@@ -2949,6 +2949,20 @@ return [
             'name' => 'ftp[password]',
             'value' => htmlspecialchars((string) $config['ftp']['password']),
         ],
+        'private_key' => [
+            'view' => 'advanced',
+            'type' => 'input',
+            'placeholder' => 'private/id_ed25519',
+            'name' => 'ftp[private_key]',
+            'value' => (string) $config['ftp']['private_key'],
+        ],
+        'passphrase' => [
+            'view' => 'advanced',
+            'type' => 'input',
+            'placeholder' => '',
+            'name' => 'ftp[passphrase]',
+            'value' => (string) $config['ftp']['passphrase'],
+        ],
         'title' => [
             'view' => 'advanced',
             'type' => 'input',
