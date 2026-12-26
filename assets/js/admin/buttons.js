@@ -145,6 +145,11 @@ $(function () {
             remotePassphrase.val('');
         }
     });
+    $('[name="ftp[private_key]"]').on('change', () => {
+        if (remotePassphrase.val() === savedRemotePassphrase) {
+            remotePassphrase.val('');
+        }
+    });
     $('#ai-manager').on('click', function (ev) {
         ev.preventDefault();
         window.open('../admin/ai/');

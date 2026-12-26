@@ -669,7 +669,7 @@
   "manual:ftp:password": "In combination with username to authenticate the user who send the file on the server.",
   "manual:ftp:path": "Full path of the folder on the server where the files are uploaded, starting from the root of the FTP account (e.g. www.example.com/photobooth/%title%). Pictures go to the 'images' sub-folder, thumbnails to 'thumbs'. The path is used exactly as written; the only placeholder is %title%, replaced by the title in lowercase with dashes (e.g. 'My Event' becomes 'my-event'). Missing folders are created.",
   "manual:ftp:port": "FTP Server port.",
-  "manual:ftp:private_key": "Path to an SSH private key file for SFTP authentication (absolute path or relative to the Photobooth root, e.g. private/id_ed25519). Leave empty to authenticate with password only.",
+  "manual:ftp:private_key": "Path to an SSH private key file for SFTP authentication (outside the webroot, e.g. /etc/photobooth/id_ed25519; do not store keys in private/). When set, password login is not used. Leave empty to authenticate with password only.",
   "manual:ftp:qr_link": "What is appended to the public URL to build the QR code link of a photo. %file% is replaced by the filename. Use '/images/%file%' to link the image file directly, '/?photo=%file%' to open the photo inside the gallery webpage, or leave it empty to link to the gallery.",
   "manual:ftp:retry_automatic": "After a connection failure, queued work waits for the next automatic retry. If this option is off, use Retry all in the debug panel to resume. FTP stays enabled and new photos are still queued.",
   "manual:ftp:retry_max_delay_minutes": "Maximum wait between automatic retries after repeated connection failures. Enter a whole number from 1 to 60 minutes.",

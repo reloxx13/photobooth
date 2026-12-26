@@ -648,7 +648,7 @@
   "manual:ftp:passphrase": "Optionale Passphrase für einen verschlüsselten SSH-Private-Key (nur SFTP).",
   "manual:ftp:password": "In Kombination mit Benutzername zur Authentifizierung des Benutzers, der die Datei auf den Server überträgt.",
   "manual:ftp:port": "FTP-Server Port.",
-  "manual:ftp:private_key": "Pfad zu einer SSH-Private-Key-Datei für SFTP-Authentifizierung (absolut oder relativ zum Photobooth-Root, z. B. private/id_ed25519). Leer lassen, um nur per Passwort zu authentifizieren.",
+  "manual:ftp:private_key": "Pfad zu einer SSH-Private-Key-Datei für SFTP-Authentifizierung (außerhalb des Webroots, z. B. /etc/photobooth/id_ed25519; Keys nicht in private/ ablegen). Wenn gesetzt, wird kein Passwort-Fallback genutzt. Leer lassen, um nur per Passwort zu authentifizieren.",
   "manual:ftp:type": "Wähle die FTP oder SFTP Verbindung.",
   "manual:ftp:username": "In Kombination mit dem Passwort zur Authentifizierung des Benutzers, der die Datei auf den Server überträgt.",
   "manual:gallery:gallery_allow_delete": "Wenn diese Option aktiviert ist, können Bilder jederzeit aus der Galerie heraus gelöscht werden.",

@@ -41,7 +41,7 @@ foreach (['printer', 'unlock_notice'] as $field) {
     }
 }
 // Remote storage text fields can contain literal 'true' and 'false' values.
-foreach (['host', 'username', 'password', 'title', 'path', 'url', 'qr_link', 'template_location', 'template_config_location'] as $field) {
+foreach (['host', 'username', 'password', 'private_key', 'passphrase', 'title', 'path', 'url', 'qr_link', 'template_location', 'template_config_location'] as $field) {
     if (is_string($_POST['ftp'][$field] ?? null)) {
         $data['ftp'][$field] = $_POST['ftp'][$field];
     }
