@@ -214,17 +214,17 @@ final class RemoteStorageServiceTest extends TestCase
         self::assertNull($props['passphrase']);
     }
 
-    public function testSftpAdapterResolvesRelativePrivateKeyAndOptionalPassphrase(): void
+    public function testSftpAdapterResolvesRelativePrivateKeyAndDisablesPasswordFallback(): void
     {
         $props = $this->inspectSftpProviderProperties($this->ftpConfig([
             'type' => RemoteStorageTypeEnum::SFTP,
             'port' => 22,
-            'password' => '',
-            'private_key' => 'private/id_ed25519',
+            'password' => 'ignored-when-key-set',
+            'private_key' => 'keys/id_ed25519',
             'passphrase' => 'key-secret',
         ]));
 
-        $expectedKey = PathUtility::getRootPath() . 'private' . DIRECTORY_SEPARATOR . 'id_ed25519';
+        $expectedKey = PathUtility::getRootPath() . 'keys' . DIRECTORY_SEPARATOR . 'id_ed25519';
         self::assertNull($props['password']);
         self::assertSame($expectedKey, $props['privateKey']);
         self::assertSame('key-secret', $props['passphrase']);
@@ -246,6 +246,26 @@ final class RemoteStorageServiceTest extends TestCase
         self::assertNull($props['passphrase']);
     }
 
+    public function testSftpAdapterRejectsMissingDirectoryAndPublicKeyBeforeConnecting(): void
+    {
+        $missing = $this->root . DIRECTORY_SEPARATOR . 'missing_key';
+        $publicKeyPath = $this->root . DIRECTORY_SEPARATOR . 'id_ed25519.pub';
+        file_put_contents($publicKeyPath, 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl test@example');
+
+        foreach ([$missing, $this->root, $publicKeyPath] as $badPath) {
+            $service = new RemoteStorageService($this->ftpConfig([
+                'type' => RemoteStorageTypeEnum::SFTP,
+                'port' => 22,
+                'password' => '',
+                'private_key' => $badPath,
+                'passphrase' => '',
+            ]), queueWorker: true);
+
+            self::assertFalse($service->testConnection());
+            self::assertStringContainsString('Unable to load SSH private key.', $service->getLastError());
+        }
+    }
+
     public function testIsConnectionFailureTreatsUnableToLoadPrivateKeyAsConnectionFailure(): void
     {
         $adapter = $this->createMock(FilesystemAdapter::class);
@@ -264,10 +284,22 @@ final class RemoteStorageServiceTest extends TestCase
         $adapter = (new ReflectionProperty($filesystem, 'adapter'))->getValue($filesystem);
         $provider = (new ReflectionProperty($adapter, 'connectionProvider'))->getValue($adapter);
 
+        $reflection = new \ReflectionObject($provider);
+        if ($reflection->hasProperty('options')) {
+            /** @var array $options */
+            $options = $reflection->getProperty('options')->getValue($provider);
+
+            return [
+                'password' => $options['password'],
+                'privateKey' => $options['privateKey'],
+                'passphrase' => $options['passphrase'],
+            ];
+        }
+
         return [
-            'password' => (new ReflectionProperty($provider, 'password'))->getValue($provider),
-            'privateKey' => (new ReflectionProperty($provider, 'privateKey'))->getValue($provider),
-            'passphrase' => (new ReflectionProperty($provider, 'passphrase'))->getValue($provider),
+            'password' => $reflection->getProperty('password')->getValue($provider),
+            'privateKey' => $reflection->getProperty('privateKey')->getValue($provider),
+            'passphrase' => $reflection->getProperty('passphrase')->getValue($provider),
         ];
     }
 

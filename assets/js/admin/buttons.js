@@ -644,6 +644,11 @@ $(function () {
             remotePassphrase.val('');
         }
     });
+    $('[name="ftp[private_key]"]').on('change', () => {
+        if (remotePassphrase.val() === savedRemotePassphrase) {
+            remotePassphrase.val('');
+        }
+    });
 
     $('#test-connection').on('click', function (e) {
         e.preventDefault();

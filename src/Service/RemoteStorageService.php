@@ -8,6 +8,7 @@ use League\Flysystem\FilesystemException;
 use League\Flysystem\Ftp\FtpAdapter;
 use League\Flysystem\Ftp\FtpConnectionException;
 use League\Flysystem\Ftp\FtpConnectionOptions;
+use League\Flysystem\PhpseclibV3\ConnectionProvider;
 use League\Flysystem\PhpseclibV3\SftpAdapter;
 use League\Flysystem\PhpseclibV3\SftpConnectionProvider;
 use League\Flysystem\PhpseclibV3\UnableToAuthenticate;
@@ -15,8 +16,11 @@ use League\Flysystem\PhpseclibV3\UnableToConnectToSftpHost;
 use League\Flysystem\PhpseclibV3\UnableToEstablishAuthenticityOfHost;
 use League\Flysystem\PhpseclibV3\UnableToLoadPrivateKey;
 use League\Flysystem\UnixVisibility\PortableVisibilityConverter;
+use phpseclib3\Crypt\PublicKeyLoader;
 use phpseclib3\Exception\ConnectionClosedException;
+use phpseclib3\Exception\NoKeyLoadedException;
 use phpseclib3\Exception\TimeoutException;
+use phpseclib3\Net\SFTP;
 use Photobooth\Enum\RemoteStorageTypeEnum;
 use Photobooth\Logger\NamedLogger;
 use Photobooth\Utility\ArrayUtility;
@@ -300,21 +304,80 @@ class RemoteStorageService
         return PathUtility::getRootPath() . ltrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $privateKey), DIRECTORY_SEPARATOR);
     }
 
+    protected function loadPrivateKeyContents(string $privateKeyPath, ?string $passphrase): string
+    {
+        if (str_contains($privateKeyPath, "\0") || !is_file($privateKeyPath) || !is_readable($privateKeyPath)) {
+            throw new UnableToLoadPrivateKey('Unable to load SSH private key.');
+        }
+
+        $contents = @file_get_contents($privateKeyPath);
+        if ($contents === false || $contents === '') {
+            throw new UnableToLoadPrivateKey('Unable to load SSH private key.');
+        }
+
+        try {
+            if ($passphrase !== null) {
+                PublicKeyLoader::loadPrivateKey($contents, $passphrase);
+            } else {
+                PublicKeyLoader::loadPrivateKey($contents);
+            }
+        } catch (NoKeyLoadedException $exception) {
+            throw new UnableToLoadPrivateKey('Unable to load SSH private key.', $exception);
+        }
+
+        return $contents;
+    }
+
     protected function getAdapterForSftp(array $config): SftpAdapter
     {
         $privateKey = $this->resolvePrivateKey((string) ($config['private_key'] ?? ''));
         $passphrase = (string) ($config['passphrase'] ?? '');
         $password = (string) ($config['password'] ?? '');
+        $effectivePassphrase = ($privateKey !== null && $passphrase !== '') ? $passphrase : null;
+        $options = [
+            'host' => $config['host'],
+            'username' => $config['username'],
+            'password' => ($privateKey === null && $password !== '') ? $password : null,
+            'privateKey' => $privateKey,
+            'passphrase' => $effectivePassphrase,
+            'port' => $config['port'],
+        ] + ($this->queueWorker ? ['timeout' => self::QUEUE_TIMEOUT_SECONDS, 'maxTries' => 0] : []);
+
+        $provider = $privateKey === null
+            ? SftpConnectionProvider::fromArray($options)
+            : new class ($options, $privateKey, $effectivePassphrase, fn (string $path, ?string $secret): string => $this->loadPrivateKeyContents($path, $secret)) implements ConnectionProvider {
+                private ?SftpConnectionProvider $inner = null;
+
+                /**
+                 * @param \Closure(string, ?string): string $loader
+                 */
+                public function __construct(
+                    private readonly array $options,
+                    private readonly string $privateKeyPath,
+                    private readonly ?string $passphrase,
+                    private readonly \Closure $loader,
+                ) {
+                }
+
+                public function provideConnection(): SFTP
+                {
+                    if ($this->inner === null) {
+                        $options = $this->options;
+                        $options['privateKey'] = ($this->loader)($this->privateKeyPath, $this->passphrase);
+                        $this->inner = SftpConnectionProvider::fromArray($options);
+                    }
+
+                    return $this->inner->provideConnection();
+                }
+
+                public function disconnect(): void
+                {
+                    $this->inner?->disconnect();
+                }
+            };
 
         return new SftpAdapter(
-            SftpConnectionProvider::fromArray([
-                'host' => $config['host'],
-                'username' => $config['username'],
-                'password' => $password !== '' ? $password : null,
-                'privateKey' => $privateKey,
-                'passphrase' => ($privateKey !== null && $passphrase !== '') ? $passphrase : null,
-                'port' => $config['port'],
-            ] + ($this->queueWorker ? ['timeout' => self::QUEUE_TIMEOUT_SECONDS, 'maxTries' => 0] : [])),
+            $provider,
             '/',
             PortableVisibilityConverter::fromArray([
                 'file' => [

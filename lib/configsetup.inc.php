@@ -2984,16 +2984,19 @@ return [
         'private_key' => [
             'view' => 'advanced',
             'type' => 'input',
-            'placeholder' => 'private/id_ed25519',
+            'placeholder' => '/etc/photobooth/id_ed25519',
             'name' => 'ftp[private_key]',
-            'value' => (string) $config['ftp']['private_key'],
+            'value' => htmlspecialchars((string) $config['ftp']['private_key'], ENT_QUOTES),
         ],
         'passphrase' => [
             'view' => 'advanced',
-            'type' => 'input',
+            'type' => 'password',
             'placeholder' => '',
             'name' => 'ftp[passphrase]',
-            'value' => (string) $config['ftp']['passphrase'],
+            'value' => htmlspecialchars((string) $config['ftp']['passphrase'], ENT_QUOTES),
+            'attributes' => [
+                'autocomplete' => 'off',
+            ],
         ],
         'title' => [
             'view' => 'advanced',
