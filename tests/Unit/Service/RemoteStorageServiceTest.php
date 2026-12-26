@@ -6,10 +6,12 @@ use League\Flysystem\FilesystemAdapter;
 use League\Flysystem\Ftp\UnableToConnectToFtpHost;
 use League\Flysystem\PhpseclibV3\UnableToAuthenticate;
 use League\Flysystem\PhpseclibV3\UnableToConnectToSftpHost;
+use League\Flysystem\PhpseclibV3\UnableToLoadPrivateKey;
 use League\Flysystem\UnableToDeleteFile;
 use League\Flysystem\UnableToWriteFile;
 use phpseclib3\Exception\ConnectionClosedException;
 use phpseclib3\Exception\TimeoutException;
+use Photobooth\Configuration\Section\FtpConfiguration;
 use Photobooth\Enum\RemoteStorageTypeEnum;
 use Photobooth\Logger\NamedLogger;
 use Photobooth\Service\ConfigurationService;
@@ -19,7 +21,9 @@ use Photobooth\Service\RemoteStorageService;
 use Photobooth\Utility\PathUtility;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 use RuntimeException;
+use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Filesystem\Filesystem;
 use Throwable;
 
@@ -185,6 +189,86 @@ final class RemoteStorageServiceTest extends TestCase
 
         $this->expectException(UnableToDeleteFile::class);
         $service->delete('gallery/images/photo.jpg');
+    }
+
+    public function testFtpConfigurationDefaultsIncludeEmptySshKeySettings(): void
+    {
+        $config = (new Processor())->process(FtpConfiguration::getNode()->getNode(true), []);
+
+        self::assertSame('', $config['private_key']);
+        self::assertSame('', $config['passphrase']);
+    }
+
+    public function testSftpAdapterPassesNullPrivateKeyWhenUnset(): void
+    {
+        $props = $this->inspectSftpProviderProperties($this->ftpConfig([
+            'type' => RemoteStorageTypeEnum::SFTP,
+            'port' => 22,
+            'password' => 'secret',
+            'private_key' => '   ',
+            'passphrase' => 'ignored',
+        ]));
+
+        self::assertSame('secret', $props['password']);
+        self::assertNull($props['privateKey']);
+        self::assertNull($props['passphrase']);
+    }
+
+    public function testSftpAdapterResolvesRelativePrivateKeyAndOptionalPassphrase(): void
+    {
+        $props = $this->inspectSftpProviderProperties($this->ftpConfig([
+            'type' => RemoteStorageTypeEnum::SFTP,
+            'port' => 22,
+            'password' => '',
+            'private_key' => 'private/id_ed25519',
+            'passphrase' => 'key-secret',
+        ]));
+
+        $expectedKey = PathUtility::getRootPath() . 'private' . DIRECTORY_SEPARATOR . 'id_ed25519';
+        self::assertNull($props['password']);
+        self::assertSame($expectedKey, $props['privateKey']);
+        self::assertSame('key-secret', $props['passphrase']);
+    }
+
+    public function testSftpAdapterPreservesAbsolutePrivateKeyWithoutPassphrase(): void
+    {
+        $absoluteKey = $this->root . DIRECTORY_SEPARATOR . 'id_ed25519';
+        $props = $this->inspectSftpProviderProperties($this->ftpConfig([
+            'type' => RemoteStorageTypeEnum::SFTP,
+            'port' => 22,
+            'password' => '',
+            'private_key' => $absoluteKey,
+            'passphrase' => '',
+        ]));
+
+        self::assertNull($props['password']);
+        self::assertSame($absoluteKey, $props['privateKey']);
+        self::assertNull($props['passphrase']);
+    }
+
+    public function testIsConnectionFailureTreatsUnableToLoadPrivateKeyAsConnectionFailure(): void
+    {
+        $adapter = $this->createMock(FilesystemAdapter::class);
+        $service = $this->makeService($this->ftpConfig(['type' => RemoteStorageTypeEnum::SFTP, 'port' => 22]), $adapter);
+
+        self::assertTrue($service->isConnectionFailure(new UnableToLoadPrivateKey('bad key')));
+    }
+
+    /**
+     * @return array{password: mixed, privateKey: mixed, passphrase: mixed}
+     */
+    private function inspectSftpProviderProperties(array $ftpConfig): array
+    {
+        $service = new RemoteStorageService($ftpConfig, queueWorker: true);
+        $filesystem = (new ReflectionProperty(RemoteStorageService::class, 'filesystem'))->getValue($service);
+        $adapter = (new ReflectionProperty($filesystem, 'adapter'))->getValue($filesystem);
+        $provider = (new ReflectionProperty($adapter, 'connectionProvider'))->getValue($adapter);
+
+        return [
+            'password' => (new ReflectionProperty($provider, 'password'))->getValue($provider),
+            'privateKey' => (new ReflectionProperty($provider, 'privateKey'))->getValue($provider),
+            'passphrase' => (new ReflectionProperty($provider, 'passphrase'))->getValue($provider),
+        ];
     }
 
     private function ftpConfig(array $overrides = []): array

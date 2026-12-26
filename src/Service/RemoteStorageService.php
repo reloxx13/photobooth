@@ -13,6 +13,7 @@ use League\Flysystem\PhpseclibV3\SftpConnectionProvider;
 use League\Flysystem\PhpseclibV3\UnableToAuthenticate;
 use League\Flysystem\PhpseclibV3\UnableToConnectToSftpHost;
 use League\Flysystem\PhpseclibV3\UnableToEstablishAuthenticityOfHost;
+use League\Flysystem\PhpseclibV3\UnableToLoadPrivateKey;
 use League\Flysystem\UnixVisibility\PortableVisibilityConverter;
 use phpseclib3\Exception\ConnectionClosedException;
 use phpseclib3\Exception\TimeoutException;
@@ -189,6 +190,7 @@ class RemoteStorageService
                 || $error instanceof UnableToConnectToSftpHost
                 || $error instanceof UnableToAuthenticate
                 || $error instanceof UnableToEstablishAuthenticityOfHost
+                || $error instanceof UnableToLoadPrivateKey
                 || $error instanceof ConnectionClosedException
                 || $error instanceof TimeoutException
             ) {
@@ -285,13 +287,32 @@ class RemoteStorageService
         );
     }
 
+    protected function resolvePrivateKey(string $privateKey): ?string
+    {
+        $privateKey = trim($privateKey);
+        if ($privateKey === '') {
+            return null;
+        }
+        if (PathUtility::isAbsolutePath($privateKey)) {
+            return $privateKey;
+        }
+
+        return PathUtility::getRootPath() . ltrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $privateKey), DIRECTORY_SEPARATOR);
+    }
+
     protected function getAdapterForSftp(array $config): SftpAdapter
     {
+        $privateKey = $this->resolvePrivateKey((string) ($config['private_key'] ?? ''));
+        $passphrase = (string) ($config['passphrase'] ?? '');
+        $password = (string) ($config['password'] ?? '');
+
         return new SftpAdapter(
             SftpConnectionProvider::fromArray([
                 'host' => $config['host'],
                 'username' => $config['username'],
-                'password' => $config['password'],
+                'password' => $password !== '' ? $password : null,
+                'privateKey' => $privateKey,
+                'passphrase' => ($privateKey !== null && $passphrase !== '') ? $passphrase : null,
                 'port' => $config['port'],
             ] + ($this->queueWorker ? ['timeout' => self::QUEUE_TIMEOUT_SECONDS, 'maxTries' => 0] : [])),
             '/',

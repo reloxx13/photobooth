@@ -634,9 +634,14 @@ $(function () {
 
     const remotePassword = $('[name="ftp[password]"]');
     const savedRemotePassword = remotePassword.val();
+    const remotePassphrase = $('[name="ftp[passphrase]"]');
+    const savedRemotePassphrase = remotePassphrase.val();
     $('[name="ftp[host]"], [name="ftp[username]"], [name="ftp[type]"], [name="ftp[port]"]').on('change', () => {
         if (remotePassword.val() === savedRemotePassword) {
             remotePassword.val('');
+        }
+        if (remotePassphrase.val() === savedRemotePassphrase) {
+            remotePassphrase.val('');
         }
     });
 

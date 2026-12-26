@@ -58,6 +58,8 @@ if (!empty($missing)) {
 $connectionKeys = array_flip(['host', 'port', 'type', 'username']);
 $sameConnection = array_intersect_key($settings, $connectionKeys) === array_intersect_key($config['ftp'], $connectionKeys);
 $settings['password'] = is_string($form['password'] ?? null) ? $form['password'] : ($sameConnection ? $config['ftp']['password'] : '');
+$settings['private_key'] = is_string($form['private_key'] ?? null) ? $form['private_key'] : ($sameConnection ? ($config['ftp']['private_key'] ?? '') : '');
+$settings['passphrase'] = is_string($form['passphrase'] ?? null) ? $form['passphrase'] : ($sameConnection ? ($config['ftp']['passphrase'] ?? '') : '');
 
 $remoteStorage = new RemoteStorageService($settings, queueWorker: true);
 if (!$remoteStorage->testConnection()) {
