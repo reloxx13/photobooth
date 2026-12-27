@@ -15,6 +15,7 @@ Follow this guide. If [AGENTS.local.md](AGENTS.local.md) exists, read and follow
 - Source JS and Sass live in `assets/js/` and `assets/sass/`. Rebuild with `npm run build:gulp`. Leave generated `resources/js/` and `resources/css/` untouched. Translation JSON lives in `resources/lang/`. Sort English changes with `npm run format:lang`.
 - Preserve user data and private files. Keep credentials and private keys out of Git and logs.
 - Read [code patterns](.agents/docs/code-patterns.md) for admin, configuration, path, platform, or UI changes.
+- Put new Git worktrees under `.worktrees/<name>` (ignored in [.gitignore](.gitignore)), not as sibling directories next to the repo.
 
 ## Checks
 
