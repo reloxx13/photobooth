@@ -25,6 +25,7 @@ Please read the license notice [here](https://github.com/PhotoboothProject/photo
 - The admin media reset clears queued FTP/SFTP jobs and retry history.
 - With original image retention enabled, FTP/SFTP also uploads the unprocessed captures and unprocessed AI results to `originals/`, including individual collage shots.
 - Configure remote storage with an explicit path, public URL, and photo QR link, plus optional SSH private key and passphrase authentication for SFTP. Existing FTP/SFTP settings migrate automatically. See the [FTP/SFTP guide](faq/remote-storage.md).
+- **Breaking change:** `reboot` and `shutdown` actions now require an authenticated admin or rental session (`login.enabled = true`).
 - The debug panel lists local network interfaces and generates QR codes for their Photobooth addresses.
 - Keep per-theme AI sort statistics when running 'Reset AI usage counters', and add 'Reset AI style statistics' to clear them separately.
 - Virtual keyboard for email (layouts/colors, toggle), multi-recipient email, and configurable email fields.
