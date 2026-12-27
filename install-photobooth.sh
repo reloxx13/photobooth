@@ -15,6 +15,7 @@ SKIP_PYTHON=false
 PHOTOBOOTH_FOUND=false
 INSTALLFOLDERPATH=""
 PHOTOBOOTH_SUBFOLDER=""
+CUSTOM_SUBFOLDER=""
 
 # Webbrowser
 WEBBROWSER="unknown"
@@ -208,6 +209,7 @@ function show_help() {
     echo "                              for automated installation or updates."
     echo "  --username=\"<username>\"     Required if --silent is used."
     echo "                              Provide a username for installation or updates."
+    echo "  --subfolder=<name>          Install or update in /var/www/html/<name> instead of the default path."
     echo "  --raspberry                 Skip automatic Raspberry Pi detection and enable Raspberry Pi specific configuration."
     echo "  --wayland                   Skip automatic Wayland detection and enable Wayland configuration."
     echo "  --update                    Requires --silent to update Photobooth if installed already."
@@ -232,6 +234,13 @@ function show_help() {
 
 function photobooth_installed() {
     local search_paths=("/var/www/html/photobooth" "/var/www/html")
+    if [[ -n "$CUSTOM_SUBFOLDER" ]]; then
+        if [[ -L "/var/www/html/${CUSTOM_SUBFOLDER}" ]]; then
+            error "Target subfolder '/var/www/html/${CUSTOM_SUBFOLDER}' is a symlink; refusing to modify it."
+            return 1
+        fi
+        search_paths=("/var/www/html/${CUSTOM_SUBFOLDER}")
+    fi
 
     for full_path in "${search_paths[@]}"; do
         if [[ -d "$full_path" && -f "$full_path/lib/configsetup.inc.php" ]]; then
@@ -1307,15 +1316,31 @@ EOF
     # Allow www-data to invoke both fixed wrapper paths via sudo without password
     local cups_sudoers_file="/etc/sudoers.d/photobooth-cups"
     local cups_sudoers_tmp
-    cups_sudoers_tmp="$(mktemp)"
-    cat >"$cups_sudoers_tmp" <<'EOF'
+    local visudo_output
+    if ! command -v visudo >/dev/null 2>&1; then
+        warn "visudo not found; skipping CUPS sudoers rule."
+        return 3
+    fi
+    if ! cups_sudoers_tmp="$(mktemp)"; then
+        warn "Failed to create temporary CUPS sudoers file."
+        return 3
+    fi
+    if ! cat >"$cups_sudoers_tmp" <<'EOF' || [[ ! -s "$cups_sudoers_tmp" ]]; then
 www-data ALL=(root) NOPASSWD: /usr/local/sbin/photobooth-cupsenable
 www-data ALL=(root) NOPASSWD: /usr/local/sbin/photobooth-cups-log ""
 EOF
-    chmod 0440 "$cups_sudoers_tmp"
-    if command -v visudo >/dev/null 2>&1 && ! visudo -cf "$cups_sudoers_tmp" >/dev/null 2>&1; then
         rm -f "$cups_sudoers_tmp"
-        warn "Invalid CUPS sudoers rule; skipping."
+        warn "Failed to write temporary CUPS sudoers file."
+        return 3
+    fi
+    if ! chown root:root "$cups_sudoers_tmp" || ! chmod 0440 "$cups_sudoers_tmp"; then
+        rm -f "$cups_sudoers_tmp"
+        warn "Failed to set permissions on temporary CUPS sudoers file."
+        return 3
+    fi
+    if ! visudo_output="$(visudo -cf "$cups_sudoers_tmp" 2>&1)"; then
+        rm -f "$cups_sudoers_tmp"
+        warn "Invalid CUPS sudoers rule ($visudo_output); skipping."
         return 3
     fi
     if ! mv "$cups_sudoers_tmp" "$cups_sudoers_file"; then
@@ -3379,6 +3404,11 @@ function install_or_update_photobooth() {
     if [ "$update" = true ]; then
         check_photobooth_version
         info "Photobooth installation" "Trying to update your Photobooth.\nUpdating requirements first if needed..."
+    elif [[ -n "$CUSTOM_SUBFOLDER" ]]; then
+        INSTALLFOLDER="$CUSTOM_SUBFOLDER"
+        INSTALLFOLDERPATH="/var/www/html/$INSTALLFOLDER"
+        PHOTOBOOTH_SUBFOLDER="/$INSTALLFOLDER"
+        info "Photobooth Installation" "Installing in custom subfolder $INSTALLFOLDERPATH."
     else
         if [ "$SILENT" = false ]; then
             if whiptail --title "Photobooth Installation" \
@@ -4579,6 +4609,26 @@ for arg in "$@"; do
             ;;
         --username=*)
             USERNAME="${arg#*=}"
+            ;;
+        --subfolder)
+            error "Option --subfolder requires '=' syntax: --subfolder=<name>."
+            exit 1
+            ;;
+        --subfolder=*)
+            CUSTOM_SUBFOLDER="${arg#*=}"
+            if [[ ! "$CUSTOM_SUBFOLDER" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+                error "Invalid --subfolder value '$CUSTOM_SUBFOLDER'. Use a single folder name with letters, digits, '.', '_' or '-'."
+                exit 1
+            fi
+            if [[ "$CUSTOM_SUBFOLDER" == "html" ]]; then
+                error "Invalid --subfolder value 'html'. Omit --subfolder to install directly in /var/www/html."
+                exit 1
+            fi
+            if [[ -L "/var/www/html/${CUSTOM_SUBFOLDER}" ]]; then
+                error "Target subfolder '/var/www/html/${CUSTOM_SUBFOLDER}' is a symlink; refusing to continue."
+                exit 1
+            fi
+            info "Setup" "Target subfolder set to /var/www/html/$CUSTOM_SUBFOLDER"
             ;;
         --update)
             UPDATE=true
