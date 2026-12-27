@@ -21,12 +21,8 @@ Please read the license notice [here](https://github.com/PhotoboothProject/photo
 - Add AI theme support, with optional source image uploads for style previews.
 - Add an optional AI button in the gallery viewer to apply styles using pre-processed originals from `tmp`.
 - Add selectable AI style sort order (`manual`, `name`, `most_used`, `last_used`, `random`, `enabled_first`) with style pinning, persistent usage tracking in `var/ai-jobs/usage.json`, and automatic switch to `manual` on drag or arrow reordering.
-- Queue FTP/SFTP uploads and remote deletions in the background. Captures and local previews stay available during outages. AI photos and collages use the same queue and QR upload status. Use **Retry all** for queued and failed jobs or use the retry icon to rerun a single job, including a completed one, in the debug panel.
-- FTP/SFTP retries back off during outages. Set the maximum delay or use manual retry after a connection failure.
-- The admin media reset clears queued FTP/SFTP jobs and retry history.
-- With original image retention enabled, FTP/SFTP also uploads the unprocessed captures and unprocessed AI results to `originals/`, including individual collage shots.
-- Configure remote storage with an explicit path, public URL, and photo QR link, plus optional SSH private key and passphrase authentication for SFTP. Existing FTP/SFTP settings migrate automatically. See the [FTP/SFTP guide](faq/remote-storage.md).
-- **Breaking change:** `reboot` and `shutdown` actions now require an authenticated admin or rental session (`login.enabled = true`).
+- Queue FTP/SFTP uploads (including retained `originals/`, AI photos, and collages) and remote deletions in the background with exponential backoff, configurable max delay, manual retry (**Retry all** and per-row retry), media-reset cleanup, and QR upload status.
+- Configure remote storage with an explicit path, public URL, photo QR link, and optional SFTP SSH private key/passphrase auth; existing settings migrate automatically. See the [FTP/SFTP guide](faq/remote-storage.md).
 - The debug panel lists local network interfaces and generates QR codes for their Photobooth addresses.
 - Keep per-theme AI sort statistics when running 'Reset AI usage counters', and add 'Reset AI style statistics' to clear them separately.
 - Virtual keyboard for email (layouts/colors, toggle), multi-recipient email, and configurable email fields.
@@ -97,6 +93,7 @@ Please read the license notice [here](https://github.com/PhotoboothProject/photo
 
 **Maintenance**
 
+- Updated `phpseclib/phpseclib` to `3.0.60` (and `paragonie/constant_time_encoding` to `3.1.5`) to fix the PHP 8.6 `spl_object_hash()` deprecation.
 - Updated PHP/frontend dependencies, development tools and GitHub Actions, including Symfony Config 8.1 and Tailwind CSS/PostCSS updates (@dependabot), with compatibility fixes (@reloxx13).
 
 <hr>
