@@ -947,6 +947,7 @@ $(function () {
     const bindMenuAction = (selector, apiPath, payload) => {
         $(selector).on('click', function (ev) {
             ev.preventDefault();
+            const $btn = $(this);
             const url = environment.publicFolders.api + apiPath;
             $('.pageLoader').addClass('isActive');
             photoboothTools
@@ -958,7 +959,12 @@ $(function () {
                 })
                 .done((data) => {
                     if (data && data.success) {
-                        openToast(photoboothTools.getTranslation('success'), 'isSuccess', 2000);
+                        if (data.alreadyUnlocked) {
+                            openToast(photoboothTools.getTranslation('print_not_locked'), 'isWarning', 3000);
+                        } else {
+                            openToast(photoboothTools.getTranslation('success'), 'isSuccess', 2000);
+                        }
+                        $btn.hide();
                     } else {
                         openToast((data && data.error) || photoboothTools.getTranslation('error'), 'isError', 5000);
                     }
