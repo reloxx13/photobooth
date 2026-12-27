@@ -151,7 +151,15 @@ class DebugPanel {
     async fetchContent(refreshing = false) {
         const navigationId = this.currentNavigationId;
         const requestSeq = ++this.requestSeq;
-        return fetch(environment.publicFolders.api + '/serverInfo.php?content=' + navigationId)
+        return fetch(
+            environment.publicFolders.api +
+                '/serverInfo.php?content=' +
+                navigationId +
+                '&' +
+                csrf.key +
+                '=' +
+                csrf.token
+        )
             .then((response) => {
                 if (!response.ok) {
                     throw new Error('Network response was not ok');

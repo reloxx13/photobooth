@@ -54,8 +54,12 @@ $(function () {
                         window.location.reload();
                     } else {
                         photoboothTools.console.logDev(body.message);
+                        $('.pageLoader').removeClass('isActive');
+                        elem.removeClass('saving');
                         openToast(
-                            body.message || photoboothTools.getTranslation('reset:failed') || elem.find('.error').text().trim(),
+                            body.message ||
+                                photoboothTools.getTranslation('reset:failed') ||
+                                elem.find('.error').text().trim(),
                             'isError',
                             5000
                         );
@@ -63,15 +67,13 @@ $(function () {
                 })
                 .catch((error) => {
                     photoboothTools.console.logDev('Error:', error);
+                    $('.pageLoader').removeClass('isActive');
+                    elem.removeClass('saving');
                     openToast(
                         photoboothTools.getTranslation('reset:failed') || elem.find('.error').text().trim(),
                         'isError',
                         5000
                     );
-                })
-                .finally(() => {
-                    $('.pageLoader').removeClass('isActive');
-                    elem.removeClass('saving');
                 });
         }
     });
@@ -667,6 +669,7 @@ $(function () {
 
     $('#test-connection').on('click', function (e) {
         e.preventDefault();
+        const elem = $(this);
 
         // show loader
         $('.pageLoader').addClass('isActive');
@@ -692,17 +695,15 @@ $(function () {
                 });
                 const isSuccess = resp.response === 'success';
                 const translated = resp.message ? photoboothTools.getTranslation(resp.message) : '';
-                openToast(
+                const toastMessage =
                     translated ||
-                        elem
-                            .find(isSuccess ? '.success' : '.error')
-                            .text()
-                            .trim(),
-                    isSuccess ? 'isSuccess' : 'isError',
-                    isSuccess ? 2000 : 5000
-                );
+                    elem
+                        .find(isSuccess ? '.success' : '.error')
+                        .text()
+                        .trim();
+                openToast(toastMessage, isSuccess ? 'isSuccess' : 'isError', isSuccess ? 2000 : 5000);
                 if (resp.detail || resp.path || resp.link) {
-                    let message = translated;
+                    let message = toastMessage;
                     if (resp.detail) {
                         message += '\n\n' + resp.detail;
                     }
@@ -949,7 +950,7 @@ $(function () {
             ev.preventDefault();
             const $btn = $(this);
             const url = environment.publicFolders.api + apiPath;
-            $('.pageLoader').addClass('isActive');
+            $('.pageLoader').addClass('isActive').find('label').text(photoboothTools.getTranslation('loading'));
             photoboothTools
                 .ajaxWithCsrf({
                     method: 'POST',
@@ -974,7 +975,8 @@ $(function () {
                         photoboothTools.handleCsrfMismatch(url);
                         return;
                     }
-                    const msg = (jqXHR.responseJSON && jqXHR.responseJSON.error) || photoboothTools.getTranslation('error');
+                    const msg =
+                        (jqXHR.responseJSON && jqXHR.responseJSON.error) || photoboothTools.getTranslation('error');
                     openToast(msg, 'isError', 5000);
                 })
                 .always(() => {
