@@ -666,35 +666,6 @@ $(function () {
         syncAutoApplyState(false);
     }
 
-    // keep the default port in sync with the selected connection type
-    $('[name="ftp[type]"]').on('change', function () {
-        const defaultPorts = { ftp: '21', sftp: '22' };
-        const port = $('[name="ftp[port]"]');
-        const newPort = defaultPorts[$(this).val()];
-        const current = String(port.val());
-        if (newPort && (current === '' || Object.values(defaultPorts).includes(current))) {
-            port.val(newPort);
-        }
-    });
-
-    const remotePassword = $('[name="ftp[password]"]');
-    const savedRemotePassword = remotePassword.val();
-    const remotePassphrase = $('[name="ftp[passphrase]"]');
-    const savedRemotePassphrase = remotePassphrase.val();
-    $('[name="ftp[host]"], [name="ftp[username]"], [name="ftp[type]"], [name="ftp[port]"]').on('change', () => {
-        if (remotePassword.val() === savedRemotePassword) {
-            remotePassword.val('');
-        }
-        if (remotePassphrase.val() === savedRemotePassphrase) {
-            remotePassphrase.val('');
-        }
-    });
-    $('[name="ftp[private_key]"]').on('change', () => {
-        if (remotePassphrase.val() === savedRemotePassphrase) {
-            remotePassphrase.val('');
-        }
-    });
-
     $('#test-connection').on('click', function (e) {
         e.preventDefault();
         const elem = $(this);
