@@ -61,18 +61,18 @@ if ($canManual) {
 
 if ($menuSessionActive) {
     echo '<div class="' . $gridClass . ' border-t border-solid border-gray-200 pt-4">';
-    if (Environment::isLinux() && function_exists('exec')) {
-        echo getMenuBtn('cups-reset-btn', 'cups_reset_button', '', false, 'secondary');
-    }
     if (($config['print']['limit'] ?? 0) > 0) {
         echo getMenuBtn('menu-unlock-print-btn', 'menu_unlock_print', '', false, 'secondary');
     }
     if (!empty($config['ai']['enabled']) && ($config['ai']['max_jobs_per_event'] ?? 0) > 0) {
         echo getMenuBtn('menu-reset-ai-btn', 'menu_reset_ai', '', false, 'secondary');
     }
+    if (Environment::isLinux() && function_exists('exec')) {
+        echo getMenuBtn('cups-reset-btn', 'cups_reset_button', '', false, 'secondary');
+    }
+    echo getMenuBtn(PathUtility::getPublicPath('login/logout.php'), 'logout', $config['icons']['logout'], false, 'secondary');
     echo getMenuBtn('reboot-btn', 'reboot_button', '', false, 'secondary');
     echo getMenuBtn('shutdown-btn', 'shutdown_button', '', false, 'danger');
-    echo getMenuBtn(PathUtility::getPublicPath('login/logout.php'), 'logout', $config['icons']['logout'], false, 'secondary');
     echo '</div>';
 }
 ?>
