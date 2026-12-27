@@ -26,7 +26,12 @@ Load applicable catalog skills. Continue if one is unavailable. Report resulting
 - **Capture, printing, and upload:** Follow normal entry point to output. Check authorization and input validation at public boundaries. Use local test data or demo mode where adequate. Report material hardware or service gaps.
 - **Platform compatibility:** Read `docs/install/supported_platformscand_cameras.md`. Trace OS assumptions, branches, and fallbacks. Check affected paths, filenames, shell syntax, quoting, external commands/options, processes, and devices. Check native Windows and WSL separately if code paths differ. Name affected platform and failure case. Use focused runtime or CI evidence for unresolved compatibility. Report missing checks.
 - **Changelog:** Check `docs/changelog.md` for new features and user-facing changes under the correct development or release heading. Include entries outside the diff. Report missing or inaccurate entries. Fix Markdown source when authorized.
-- **Verification:** Follow relevant `AGENTS.md` and CI checks. Use PHP style dry runs. Review frontend sources in `assets/` and verify built output. Distinguish baseline failures and local differences from PR regressions.
+- **Verification:** Follow relevant `AGENTS.md` and CI checks. Use read-only checks matching `.github/workflows/build.yml` and `.github/workflows/linters.yaml` (report unavailable tools as coverage gaps):
+  - **PHP:** `composer lint`, `composer cgl:ci` (dry-run), `composer phpstan`, `composer phpunit` (or `php -l` per changed file if `tools/` is missing).
+  - **JS/CSS/Lang:** `npm run eslint`, Prettier `--check` on changed `assets/js/` and `assets/sass/`, `node scripts/sort-json.js` check on `resources/lang/en.json` (and changed locale JSON), plus `npm run build:gulp` (never run mutating `npm run format` / `npm run build` / `composer cgl` during review-only checks).
+  - **Shell/Installer:** `bash -n install-photobooth.sh` (and `shellcheck` if installed) when installer/scripts change.
+  - **Git hygiene:** Confirm `git status --porcelain` stays clean after verification.
+  - Review frontend sources in `assets/` and verify built output. Distinguish baseline failures and local differences from PR regressions.
 
 ## Report
 
