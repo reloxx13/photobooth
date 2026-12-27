@@ -18,9 +18,6 @@ Please read the license notice [here](https://github.com/PhotoboothProject/photo
 
 **Features**
 
-- Queue FTP/SFTP uploads (including retained `originals/`, AI photos, and collages) and remote deletions in the background with exponential backoff, configurable max delay, manual retry (**Retry all** and per-row retry), media-reset cleanup, and QR upload status.
-- Configure remote storage with an explicit path, public URL, photo QR link, and optional SFTP SSH private key/passphrase auth; existing settings migrate automatically. See the [FTP/SFTP guide](faq/remote-storage.md).
-- The debug panel lists local network interfaces and generates QR codes for their Photobooth addresses.
 - Add AI theme support, with optional source image uploads for style previews.
 - Add an optional AI button in the gallery viewer to apply styles using pre-processed originals from `tmp`.
 - Add selectable AI style sort order (`manual`, `name`, `most_used`, `last_used`, `random`, `enabled_first`) with style pinning, persistent usage tracking in `var/ai-jobs/usage.json`, and automatic switch to `manual` on drag or arrow reordering.
