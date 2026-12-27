@@ -70,12 +70,6 @@ if ($menuSessionActive) {
     if (Environment::isLinux() && function_exists('exec')) {
         echo getMenuBtn('cups-reset-btn', 'cups_reset_button', '', false, 'secondary');
     }
-    echo getMenuBtn(PathUtility::getPublicPath('login/logout.php'), 'logout', $config['icons']['logout'], false, 'secondary');
-    echo getMenuBtn('reboot-btn', 'reboot_button', '', false, 'secondary');
-    echo getMenuBtn('shutdown-btn', 'shutdown_button', '', false, 'danger');
-    if (Environment::isLinux() && function_exists('exec')) {
-        echo getMenuBtn('cups-reset-btn', 'cups_reset_button', '', false, 'secondary');
-    }
     echo '</div>';
     echo '<div class="' . $gridClass . ' border-t border-solid border-gray-200 pt-4">';
     echo getMenuBtn('reboot-btn', 'reboot_button', '', false, 'secondary');
@@ -84,7 +78,6 @@ if ($menuSessionActive) {
     echo '<div class="' . $gridClass . ' border-t border-solid border-gray-200 pt-4">';
     echo '<div class="md:col-start-2">';
     echo getMenuBtn(PathUtility::getPublicPath('login/logout.php'), 'logout', $config['icons']['logout'], false, 'primary');
-    echo '</div>';
     echo '</div>';
     echo '</div>';
 }
