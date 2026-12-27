@@ -39,7 +39,6 @@ if ($canAdmin) {
     echo '<div class="' . $gridClass . '">';
     echo getMenuBtn(PathUtility::getPublicPath('admin'), 'admin_panel', $config['icons']['admin']);
     echo getMenuBtn(PathUtility::getPublicPath('test'), 'testMenu', 'fa fa-flask');
-    echo getMenuBtn(PathUtility::getPublicPath('admin/debug'), 'debugpanel', 'fa fa-bug', false, 'secondary');
     echo '</div>';
 }
 
@@ -69,6 +68,9 @@ if ($menuSessionActive) {
     }
     if (Environment::isLinux() && function_exists('exec')) {
         echo getMenuBtn('cups-reset-btn', 'cups_reset_button', '', false, 'secondary');
+    }
+    if ($canAdmin) {
+        echo getMenuBtn(PathUtility::getPublicPath('admin/debug'), 'debugpanel', 'fa fa-bug', false, 'secondary');
     }
     echo '</div>';
     echo '<div class="' . $gridClass . ' border-t border-solid border-gray-200 pt-4">';
