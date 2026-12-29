@@ -4,8 +4,8 @@ Follow this guide. [AGENTS.local.md](AGENTS.local.md) (if present) overrides def
 
 ## Scope
 
-- Implementer: load [photobooth-coding](.agents/skills/photobooth-coding/SKILL.md) if available. Follow plan; update before deviating. Keep scope/compatibility unless changed. Update tests for behavior changes. Run plan checks; report commands/results.
-- Checker: review vs. plan. Read-only unless fixes requested. Blockers first; name missing tests. Load `photobooth-code-review` if available.
+- Implementer: **automatically** load [photobooth-coding](.agents/skills/photobooth-coding/SKILL.md) before editing code, config, scripts, or docs. Follow plan; update before deviating. Keep scope/compatibility unless changed. Update tests for behavior changes. Run plan checks and **automatically** run a final self-review with [photobooth-code-review](.agents/skills/photobooth-code-review/SKILL.md) before claiming done; report commands/results.
+- Checker: **automatically** load [photobooth-code-review](.agents/skills/photobooth-code-review/SKILL.md) before reviewing. Review vs. plan. Read-only unless fixes requested. Blockers first; name missing tests.
 - Skill sources/install: [recommended skills](.agents/docs/recommend-skills.md).
 
 ## Local workflow
