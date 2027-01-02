@@ -157,6 +157,8 @@ final class AdminInputTest extends TestCase
             self::assertStringContainsString('id="picture-show-frame-0-input"', $cb0);
             self::assertStringContainsString('id="picture-show-frame-1-input"', $cb1);
             self::assertStringContainsString('class="sr-only peer"', $cb0);
+            self::assertStringContainsString('aria-label="collage:generator:show_single_frame"', $cb0);
+            self::assertSame(1, substr_count($cb0, 'for="picture-show-frame-0-input"'));
             self::assertSame(0, self::countNestedLabels($cb0));
 
             $color = AdminInput::renderColor([
@@ -206,6 +208,9 @@ final class AdminInputTest extends TestCase
         libxml_clear_errors();
         libxml_use_internal_errors($previous);
 
-        return (new \DOMXPath($dom))->query('//label//label')->length;
+        $nodes = (new \DOMXPath($dom))->query('//label//label');
+        self::assertInstanceOf(\DOMNodeList::class, $nodes);
+
+        return $nodes->length;
     }
 }
