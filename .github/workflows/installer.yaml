@@ -10,19 +10,27 @@ on:
       - dev
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
   run-install-script:
+    name: install-${{ matrix.label }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-        checks:
-          - sudo ./install-photobooth.sh --username="$(whoami)" --silent
-          - sudo ./install-photobooth.sh --username="$(whoami)" --branch="stable4" --silent
+        include:
+          - label: ubuntu-dev
+            os: ubuntu-latest
+            checks: sudo ./install-photobooth.sh --username="$(whoami)" --silent
+          - label: ubuntu-stable4
+            os: ubuntu-latest
+            checks: sudo ./install-photobooth.sh --username="$(whoami)" --branch="stable4" --silent
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -82,6 +90,7 @@ jobs:
           curl --fail-with-body --retry 5 --retry-connrefused -L http://localhost/admin/
 
   debian-trixie:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     container:
       image: debian:trixie
