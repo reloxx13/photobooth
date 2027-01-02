@@ -2,6 +2,7 @@
 
 /** @var array $config */
 
+use Photobooth\Service\LanguageService;
 use Photobooth\Service\RemoteStorageService;
 use Photobooth\Utility\PathUtility;
 use Photobooth\Utility\QrCodeUtility;
@@ -9,19 +10,20 @@ use Photobooth\Utility\QrCodeUtility;
 require_once '../lib/boot.php';
 
 if (isset($_GET['wifi']) && $_GET['wifi'] === '1') {
+    $languageService = LanguageService::getInstance();
     if (
         empty($config['qr']['enabled'])
         || empty($config['qr']['multi_step'])
         || empty($config['qr']['wifi_qr'])
     ) {
         http_response_code(403);
-        echo 'WiFi QR Code is disabled.';
+        echo $languageService->translate('qr_wifi_disabled');
         exit();
     }
     $ssid = trim((string)($config['webserver']['ssid'] ?? ''));
     if ($ssid === '') {
         http_response_code(400);
-        echo 'No WiFi SSID configured.';
+        echo $languageService->translate('qr_wifi_no_ssid');
         exit();
     }
     try {
@@ -32,10 +34,10 @@ if (isset($_GET['wifi']) && $_GET['wifi'] === '1') {
         echo $result->getString();
     } catch (\InvalidArgumentException $e) {
         http_response_code(400);
-        echo $e->getMessage();
+        echo $languageService->translate('qr_wifi_invalid_chars');
     } catch (\Exception $e) {
         http_response_code(500);
-        echo 'Error generating WiFi QR Code.';
+        echo $languageService->translate('qr_wifi_error');
         if ($config['dev']['loglevel'] > 1) {
             echo $e->getMessage();
         }
